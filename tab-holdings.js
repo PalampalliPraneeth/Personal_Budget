@@ -529,7 +529,8 @@ function dividendsAllYears(viewYear){
       (inv.holdings || []).forEach(h=>{
         (h.dividends || []).forEach(d=>{
           if(!d) return;
-          const p = parseLocalDateParts(d.date);
+          // a record with no / garbage date must not take the whole total down: count it in the year it is stored under
+          const p = /^\d{4}-\d{2}-\d{2}/.test(String(d.date || '')) ? parseLocalDateParts(String(d.date)) : { year: yy, monthIdx: 0 };
           const year = p.year || yy, mi = (p.monthIdx >= 0 && p.monthIdx < 12) ? p.monthIdx : 0;
           const usd = nativeMonthToUsd(num(d.amount), d.currency || h.currency || inv.currency || 'USD', year, mi);
           if(!isFinite(usd)) return;
@@ -1238,7 +1239,7 @@ function _hvClean(v){
     out.types = (t.length && t.length < HOLDING_TYPES.length) ? t : null; // empty/full list = "All types"
   }
   if(['all','IN','US'].includes(v.region)) out.region = v.region;
-  if(['open','recurring','watchlist','sold'].includes(v.subView)) out.subView = v.subView;
+  if(['open','recurring','dividends','watchlist','sold'].includes(v.subView)) out.subView = v.subView;
   ['gain','loss'].forEach(k => {
     const m = v[k]; if(!m || typeof m !== 'object') return;
     out[k] = { sort: MOVERS_SORTS.includes(m.sort) ? m.sort : 'pct', type: (m.type === 'ALL' || HOLDING_TYPES.includes(m.type)) ? m.type : 'ALL' };
@@ -1328,6 +1329,7 @@ function renderHoldings(){
   ensureWatchlistMigration();
   const showSold = state.holdingsSubView === 'sold';
   const showRecurring = state.holdingsSubView === 'recurring';
+  const showDividends = state.holdingsSubView === 'dividends';
   const showWatchlist = state.holdingsSubView === 'watchlist';
   const recurringRows = collectRecurringRows(y, isAll ? null : state.holdingsView);
 
@@ -1514,6 +1516,7 @@ function renderHoldings(){
     <div class="seg-toggle">
       <button class="seg-btn ${state.holdingsSubView==='open'?'active':''}" data-subview="open">📈 Holdings <span class="seg-count">${rows.length}</span></button>
       <button class="seg-btn ${showRecurring?'active':''}" data-subview="recurring">🔁 Recurring <span class="seg-count">${recurringRows.length}</span></button>
+      <button class="seg-btn ${showDividends?'active':''}" data-subview="dividends">💵 Dividends <span class="seg-count">${dividendsCount(y, isAll ? null : state.holdingsView)}</span></button>
       <button class="seg-btn ${showWatchlist?'active':''}" data-subview="watchlist">👀 Watchlist <span class="seg-count">${DATA.watchlist.length}</span></button>
       <button class="seg-btn ${showSold?'active':''}" data-subview="sold">💰 Sold <span class="seg-count">${soldGroups.reduce((a,g)=>a+g.rows.length,0)}</span></button>
     </div>
@@ -1547,7 +1550,7 @@ function renderHoldings(){
   `;
 
   /* ---- Toolbar ---- */
-  const toolbar = (showSold || showRecurring || showWatchlist) ? '' : `
+  const toolbar = (showSold || showRecurring || showDividends || showWatchlist) ? '' : `
     <div style="display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
       <button class="btn small" id="hFetchPrices">🔄 Fetch live prices</button>
       <span class="section-sub" style="margin:0;">Fetching uses Yahoo Finance. Browsers may block it (CORS) — if so, enter prices manually.</span>
@@ -1686,7 +1689,7 @@ function renderHoldings(){
   `;
 
   /* ---- Add form ---- */
-  const addForm = (isAll || showSold || showRecurring || showWatchlist) ? '' : `
+  const addForm = (isAll || showSold || showRecurring || showDividends || showWatchlist) ? '' : `
     <div class="addcat-row" style="margin-top:14px;">
       <input type="text" id="hNewSym" placeholder="Symbol" style="min-width:80px;">
       <input type="text" id="hNewName" placeholder="Name" style="min-width:120px;">
@@ -1707,7 +1710,7 @@ function renderHoldings(){
   /* ---- Today's Top Gainers / Losers ----
      Shows each holding by NAME (same short name the P&L bar chart uses; hover for the full name + symbol).
      Each card has its own "Sort by" and "Type" picker, and both are remembered (see saveHoldingsView). */
-  const moversSection = (showSold || showRecurring || showWatchlist) ? '' : (() => {
+  const moversSection = (showSold || showRecurring || showDividends || showWatchlist) ? '' : (() => {
     const regionOk = r => !isAll || state.holdingsRegion === 'all' || (r.regions && r.regions.includes(state.holdingsRegion));
     const pool = rowsBeforeTypeFilter.filter(r => regionOk(r) && r.dayChangePct !== null && r.dayChangePct !== undefined && isFinite(r.dayChangePct));
     if(!pool.length) return '';
@@ -1757,7 +1760,7 @@ function renderHoldings(){
     </div>`;
   })();
 
-  const chartSection = (showSold || showRecurring || showWatchlist) ? '' : `
+  const chartSection = (showSold || showRecurring || showDividends || showWatchlist) ? '' : `
     <div class="card" style="margin-bottom:20px;">
       <div class="card-head" style="flex-wrap:wrap; gap:10px;">
         <h3>Portfolio history${isAll ? '' : ' · ' + ((investments.find(i=>i.id===state.holdingsView)||{}).name || '')}</h3>
@@ -1776,7 +1779,7 @@ function renderHoldings(){
   `;
 
   /* ---- Allocation + P&L charts (only open view) ---- */
-  const openCharts = (showSold || showRecurring || showWatchlist) ? '' : `
+  const openCharts = (showSold || showRecurring || showDividends || showWatchlist) ? '' : `
     <div class="grid-2">
       <div class="card">
         <div class="card-head"><h3>Portfolio allocation</h3></div>
@@ -1928,10 +1931,10 @@ function renderHoldings(){
     ${showWatchlist ? '' : pillHtml}
     <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
       ${subToggle}
-      ${showWatchlist ? '' : regionToggle}
+      ${(showWatchlist || showDividends) ? '' : regionToggle}
     </div>
 
-    ${showSold ? soldSection : showRecurring ? recurringSection : showWatchlist ? watchlistSection : `
+    ${showSold ? soldSection : showRecurring ? recurringSection : showDividends ? dividendsSectionHtml(y, isAll ? null : state.holdingsView) : showWatchlist ? watchlistSection : `
     ${toolbar}
 
     ${openCharts}
@@ -1975,6 +1978,7 @@ function renderHoldings(){
     `}
   `;
   document.getElementById('panel-holdings').innerHTML = html;
+  if(showDividends) wireDividendsSection(y, isAll ? null : state.holdingsView);
 
   /* ---- Toggle handler ---- */
   document.querySelectorAll('[data-subview]').forEach(b => b.addEventListener('click', ()=>{
@@ -2069,7 +2073,7 @@ function renderHoldings(){
     });
   }));
 
-  if(!isAll && !showSold && !showRecurring){
+  if(!isAll && !showSold && !showRecurring && !showDividends){
     const inv = investments.find(i => i.id === state.holdingsView);
     if(inv){
       document.getElementById('holdingsBody').querySelectorAll('td.editable').forEach(td => {
@@ -2249,7 +2253,7 @@ function renderHoldings(){
   }
 
     /* ---- Fetch live prices (All Platforms or single platform) ---- */
-  if(!showSold && !showRecurring){
+  if(!showSold && !showRecurring && !showDividends){
     const fetchBtn = document.getElementById('hFetchPrices');
     if(fetchBtn){
       fetchBtn.addEventListener('click', async ()=>{
@@ -2417,7 +2421,7 @@ function renderHoldings(){
 
   /* ---- Portfolio history chart ---- */
   destroyChart('portfolioHistory');
-  if(!showSold && !showRecurring && snaps.length > 1){
+  if(!showSold && !showRecurring && !showDividends && snaps.length > 1){
     const labels = chartLabelsFor(snaps, y);
     const chartValueFor = (s) => isAll ? s.totalValue : (s.platforms && s.platforms[state.holdingsView] ? s.platforms[state.holdingsView].totalValue : null);
     const chartInvestedFor = (s) => isAll ? s.totalInvested : (s.platforms && s.platforms[state.holdingsView] ? s.platforms[state.holdingsView].totalInvested : null);
@@ -2439,7 +2443,7 @@ function renderHoldings(){
       document.getElementById('chartPortfolioHistory').parentElement.insertAdjacentHTML('beforeend',
         '<div class="section-sub" style="margin-top:8px; margin-bottom:0;">No per-platform history yet for this platform — snapshots taken before this feature only stored the combined total. New snapshots from here on will track it.</div>');
     }
-  } else if(!showSold && !showRecurring && document.getElementById('chartPortfolioHistory')){
+  } else if(!showSold && !showRecurring && !showDividends && document.getElementById('chartPortfolioHistory')){
     document.getElementById('chartPortfolioHistory').parentElement.innerHTML = 
       '<div class="section-sub" style="padding:40px 0; text-align:center;">Need at least 2 snapshots to draw a chart.<br>Click 📸 Record snapshot on different days.</div>';
   }
@@ -2473,7 +2477,7 @@ function renderHoldings(){
   destroyChart('holdingAlloc');
   destroyChart('holdingPl');
 
-  if(!showSold && !showRecurring && allocLabels.length > 0){
+  if(!showSold && !showRecurring && !showDividends && allocLabels.length > 0){
     charts.holdingAlloc = safeChart(document.getElementById('chartHoldingAlloc'), {
       type: 'doughnut',
       data: { labels: allocLabels, datasets: [{ data: allocVals, backgroundColor: allocLabels.map((_,i)=>PALETTE[i%PALETTE.length]), borderColor: '#1C2726', borderWidth: 2 }] },

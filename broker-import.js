@@ -1087,7 +1087,7 @@ function mountUI(el){
         const applyDivName = divPlanName;
         const res = applyDividends(D(), divPlan, keys); divApplied = true;
         markChanged('dividends import', applyDivName);
-        showNotice('biDivPreview', `<div class="notice" style="border-color:var(--good)">Imported ${res.payments} dividends (${money(res.amount, cur)}) onto ${res.symbols} holdings on <b>${esc(applyDivName)}</b>. See the "Dividends received" line in the Holdings tab.${SAVE_HINT}</div>`);
+        showNotice('biDivPreview', `<div class="notice" style="border-color:var(--good)">Imported ${res.payments} dividends (${money(res.amount, cur)}) onto ${res.symbols} holdings on <b>${esc(applyDivName)}</b>. They now show up in <b>Holdings → 💵 Dividends</b> (and in the "Dividends received" line of the portfolio summary).${SAVE_HINT}</div>`);
       });
     } catch (e) { box.innerHTML = `<div class="notice" style="border-color:var(--bad)">${esc(e.message || e)}</div>`; }
   }

@@ -116,7 +116,14 @@ function buildSankeyData(y){
   }).filter(x=>x.value>0.005).sort((a,b)=>b.value-a.value);
   const retirementTotal = sumArr(retirementItems.map(x=>x.value));
 
-  const totalOut = sumArr(groupNodes.map(n=>n.value)) + investTotal + debtTotal + retirementTotal;
+  // Payments from your bank toward assets (house, car...) — money that left your pocket, like the others.
+  let assetItems = (yearData(y).assets||[]).map(a=>{
+    const usd = scopedMonthlyArrToUsd(a.pm||[], a.currency, y, monthIdx);
+    return { id:'assetitem:'+a.id, name:a.name, value: usd, kind:'assetItem' };
+  }).filter(x=>x.value>0.005).sort((a,b)=>b.value-a.value);
+  const assetTotal = sumArr(assetItems.map(x=>x.value));
+
+  const totalOut = sumArr(groupNodes.map(n=>n.value)) + investTotal + debtTotal + retirementTotal + assetTotal;
   const leftover = totalIncome - totalOut;
   const grandTotal = Math.max(
     leftover < -0.005 ? totalOut : totalIncome,
@@ -135,16 +142,20 @@ function buildSankeyData(y){
   investItems = bucketSmallSlices(investItems, grandTotal, 'investments');
   debtItems = bucketSmallSlices(debtItems, grandTotal, 'debt');
   retirementItems = bucketSmallSlices(retirementItems, grandTotal, 'retirement');
+  assetItems = bucketSmallSlices(assetItems, grandTotal, 'assets');
   incomeItems = bucketSmallSlices(incomeItems, grandTotal, 'income');
 
   const investNode = investTotal>0.005 ? { id:'grp:investments', name:'Investments', value:investTotal, kind:'investments', children: investItems.length>1 ? investItems : [] } : null;
   const debtNode = debtTotal>0.005 ? { id:'grp:debt', name:'Debt Paid Off', value:debtTotal, kind:'debt', children: debtItems.length>1 ? debtItems : [] } : null;
   const retirementNode = retirementTotal>0.005 ? { id:'grp:retirement', name:'Retirement', value:retirementTotal, kind:'retirement', children: retirementItems.length>1 ? retirementItems : [] } : null;
 
+  const assetNode = assetTotal>0.005 ? { id:'grp:assets', name:'Assets Paid', value:assetTotal, kind:'assets', children: assetItems.length>1 ? assetItems : [] } : null;
+
   let outNodes = [...groupNodes];
   if(investNode) outNodes.push(investNode);
   if(debtNode) outNodes.push(debtNode);
   if(retirementNode) outNodes.push(retirementNode);
+  if(assetNode) outNodes.push(assetNode);
 
   // Income is ONE bar by default ("Income") — click it to fan out into
   // individual paychecks/sources, same interaction as every outflow bar.
@@ -185,6 +196,7 @@ const SANKEY_KIND_COLOR = {
   investments:'#6FA491', investmentItem:'#8FC0AC',
   debt:'#C6584C', debtItem:'#D98C64',
   retirement:'#9BB6C9', retirementItem:'#B9CBDA',
+  assets:'#B58B6E', assetItem:'#CBA68C',
   savings:'#7FAE79', category:null, other:'#8A9490' // group/category colored via PALETTE below
 };
 
@@ -414,6 +426,8 @@ function renderSankeySVG(data, y){
       clickAttr = `data-sankey-goto="debt"`;
     } else if(n.kind==='retirement'){
       clickAttr = `data-sankey-goto="savings"`;
+    } else if(n.kind==='assets'){
+      clickAttr = `data-sankey-goto="assets"`;
     } else if(n.kind==='savings'){
       clickAttr = `data-sankey-goto="cashflow"`;
     }
@@ -430,6 +444,7 @@ function renderSankeySVG(data, y){
         else if(k.kind==='investmentItem') kAttr = `data-sankey-goto="investments"`;
         else if(k.kind==='debtItem') kAttr = `data-sankey-goto="debt" data-sankey-highlight="[data-debt-id=&quot;${k.debtId}&quot;]"`;
         else if(k.kind==='retirementItem') kAttr = `data-sankey-goto="savings"`;
+        else if(k.kind==='assetItem') kAttr = `data-sankey-goto="assets"`;
         // k.kind==='other' at this depth intentionally gets no click — there's
         // no 5th column to expand into, so its tooltip lists the contents instead.
         nodesHtml += nodeRect(col4X, k, k._color, kAttr, nodeTitle(k));

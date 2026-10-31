@@ -67,7 +67,7 @@ const SPECS = [
   { key: 'assets', nameField: 'name',
     shared: ['category', 'currency', 'purchasePrice', 'purchaseDate', 'currentValue'],
     link: { field: 'linkedDebtId', target: 'debts' },
-    fresh: () => ({}) },
+    fresh: () => ({ pm: n12() }) },
   { key: 'investments', nameField: 'name', shared: ['category', 'currency'],
     fresh: src => ({ m: n12(), currentValue: num(src && src.currentValue), invested: num(src && src.invested),
                      currentValueRaw: (src && src.currentValueRaw) || null, investedRaw: (src && src.investedRaw) || null, holdings: [] }),

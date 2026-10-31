@@ -43,6 +43,41 @@ function assetCurrentUsd(a, y, monthIdx){
   return nativeMonthToUsd(a.currentValue, a.currency, y, monthIdx);
 }
 
+/* "Paid so far" cell: what you've paid toward this asset from your bank accounts (Cash Flow -> + Add money -> Asset payment),
+   in the asset's own currency with the dollar value under it, and how much of the purchase price that is. */
+function paidCellHtml(a, hasCost){
+  const p = assetPaymentsAllYears(a);
+  if(!p.count && Math.abs(p.native) < 0.005) return '<span style="color:var(--text-dim);">–</span>';
+  const pct = hasCost ? Math.round((p.native / a.purchasePrice) * 100) : null;
+  return `<b>${fmtNative(p.native, a.currency)}</b>`
+    + `<div style="font-size:10.5px; color:var(--text-dim);">${a.currency==='INR' ? '≈ '+fmt$(p.usd,2)+' · ' : ''}${p.count} payment${p.count===1?'':'s'}${pct!==null ? ' · '+pct+'% of price' : ''}</div>`;
+}
+function openAssetPaymentsModal(a){
+  const old = document.getElementById('assetPayOverlay'); if(old) old.remove();
+  const p = assetPaymentsAllYears(a);
+  const hasCost = a.purchasePrice!=null && a.purchasePrice>0;
+  const left = hasCost ? Math.max(a.purchasePrice - p.native, 0) : null;
+  const overlay = document.createElement('div');
+  overlay.id = 'assetPayOverlay'; overlay.className = 'modal-overlay';
+  const rows = p.list.map(x => `<tr>
+      <td>${escapeHtml(x.date || '')}</td>
+      <td>${escapeHtml(x.bankName)}</td>
+      <td style="text-align:right; font-weight:600; color:${x.refund?'var(--good)':'var(--text)'};">${x.refund?'−':''}${fmtNative(Math.abs(x.amount), x.currency)}${x.bankCurrency!==x.currency ? `<div style="font-size:10.5px; font-weight:400; color:var(--text-dim);">paid ${fmtNative(x.bankAmount, x.bankCurrency)}</div>` : ''}</td>
+      <td style="color:var(--text-dim); font-size:12px;">${x.refund?'refund / correction ':''}${escapeHtml(x.note)}</td></tr>`).join('');
+  overlay.innerHTML = `<div class="modal-card" style="width:620px; max-width:100%;">
+    <h3>🏡 Payments toward ${escapeHtml(a.name)}</h3>
+    <p class="modal-sub">Paid so far: <b style="color:var(--gold-soft);">${fmtNative(p.native, a.currency)}</b>${a.currency==='INR' ? ` <span style="opacity:.7;">≈ ${fmt$(p.usd,2)}</span>` : ''}${hasCost ? ` · price ${fmtNative(a.purchasePrice, a.currency)} · still to pay <b>${fmtNative(left, a.currency)}</b>` : ''}</p>
+    ${p.count ? `<div class="table-scroll"><table class="ledger" style="min-width:0; width:100%;"><thead><tr><th>Date</th><th>From account</th><th style="text-align:right;">Amount</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<div class="section-sub" style="padding:14px 0;">No payments logged yet.</div>`}
+    <p class="section-sub" style="margin-top:12px;">To add one: <b>Cash Flow</b> → open the bank account → <b>+ Add money</b> → category <b>🏡 Asset payment</b> → pick this asset. It reduces the account, counts as money out in Cash Flow, and shows up here. To undo one, delete that transaction in the account's history.</p>
+    <div class="modal-actions"><button class="btn small" id="assetPayClose">Close</button></div>
+  </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('#assetPayClose').addEventListener('click', close);
+  overlay.addEventListener('click', e => { if(e.target === overlay) close(); });
+}
+
 function renderAssets(){
   const y = state.year;
   ensureAssetsMigration(y);
@@ -60,6 +95,7 @@ function renderAssets(){
     return d ? debtPendingCalc(d) : 0;
   }));
   const netEquityUsd = totalAssetsUsd - linkedDebtUsd;
+  const totalPaidUsd = sumArr(assets.map(a=>assetPaymentsAllYears(a).usd));
   const gainableAssets = assets.filter(a=>a.purchasePrice!=null && a.purchasePrice>0);
   const totalGainUsd = sumArr(gainableAssets.map(a=>{
     const cv = assetCurrentUsd(a,y,monthIdx);
@@ -78,7 +114,7 @@ function renderAssets(){
   const rows = assets.map(a=>{
     const catHeaderRow = a.category !== lastCat ? (()=>{
       lastCat = a.category;
-      return `<tr><td colspan="9" style="background:var(--bg-card-hi); color:var(--gold-soft); font-family:var(--font-mono); font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; padding:6px 10px;">${a.category}</td></tr>`;
+      return `<tr><td colspan="10" style="background:var(--bg-card-hi); color:var(--gold-soft); font-family:var(--font-mono); font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; padding:6px 10px;">${a.category}</td></tr>`;
     })() : '';
 
     const linkedDebt = a.linkedDebtId ? debts.find(d=>d.id===a.linkedDebtId) : null;
@@ -104,6 +140,7 @@ function renderAssets(){
       </td>
       <td class="editable" contenteditable="true" data-field="currentValue" data-id="${a.id}">${fmtNative(a.currentValue, a.currency)}</td>
       <td class="editable" contenteditable="true" data-field="purchasePrice" data-id="${a.id}">${hasCost ? fmtNative(a.purchasePrice, a.currency) : '–'}</td>
+      <td data-assetpaid="${a.id}" style="cursor:pointer;" title="Click to see every payment toward this asset">${paidCellHtml(a, hasCost)}</td>
       <td style="${gainUsd===null?'':'color:'+(gainUsd>=0?'var(--good)':'var(--danger)')+';font-weight:600;'}">${gainUsd===null?'–':(gainUsd>=0?'+':'')+fmt$(gainUsd,2)}</td>
       <td>
         <select data-linkdebt="${a.id}" style="background:var(--bg-card-hi); color:var(--text); border:1px solid var(--line); border-radius:5px; font-family:var(--font-mono); font-size:11px; padding:3px 4px; max-width:150px;">
@@ -135,9 +172,9 @@ function renderAssets(){
       <div class="card-head"><h3>All assets</h3></div>
       <div class="table-scroll">
         <table class="ledger">
-          <thead><tr><th>Asset</th><th>Category</th><th>Currency</th><th>Current Value</th><th>Purchase Price</th><th>Gain/Loss</th><th>Linked Debt</th><th>Equity</th></tr></thead>
+          <thead><tr><th>Asset</th><th>Category</th><th>Currency</th><th>Current Value</th><th>Purchase Price</th><th>Paid so far</th><th>Gain/Loss</th><th>Linked Debt</th><th>Equity</th></tr></thead>
           <tbody id="assetsBody">${rows}
-            <tr class="total-row"><td>Total</td><td></td><td></td><td>${fmt$(totalAssetsUsd,2)}</td><td></td><td style="${totalGainUsd>=0?'color:var(--good);':'color:var(--danger);'}">${totalGainUsd>=0?'+':''}${fmt$(totalGainUsd,2)}</td><td></td><td>${fmt$(netEquityUsd,2)}</td></tr>
+            <tr class="total-row"><td>Total</td><td></td><td></td><td>${fmt$(totalAssetsUsd,2)}</td><td></td><td>${totalPaidUsd>0.005 ? fmt$(totalPaidUsd,2) : ''}</td><td style="${totalGainUsd>=0?'color:var(--good);':'color:var(--danger);'}">${totalGainUsd>=0?'+':''}${fmt$(totalGainUsd,2)}</td><td></td><td>${fmt$(netEquityUsd,2)}</td></tr>
           </tbody>
         </table>
       </div>
@@ -195,6 +232,10 @@ function renderAssets(){
     el.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); el.blur(); } });
   });
 
+  document.querySelectorAll('[data-assetpaid]').forEach(td=>{
+    td.addEventListener('click', ()=>{ const a = assets.find(x=>x.id===td.dataset.assetpaid); if(a) openAssetPaymentsModal(a); });
+  });
+
   document.querySelectorAll('[data-delasset]').forEach(el=>{
     el.addEventListener('click', ()=>{
       const realAssets = yearData(y).assets;
@@ -228,6 +269,7 @@ function renderAssets(){
   document.querySelectorAll('[data-currency]').forEach(sel=>{
     sel.addEventListener('change', ()=>{
       const a = assets.find(x=>x.id===sel.dataset.currency);
+      if(sumArr(a.pm||[]) !== 0 && !confirm(`Change ${a.name} from ${a.currency||'USD'} to ${sel.value}?\n\nThis only changes the label. The payments already logged toward it (${fmtNative(sumArr(a.pm||[]), a.currency)}) are NOT converted — the same numbers would simply be read as ${sel.value}.\n\nOK = change the label    Cancel = keep ${a.currency||'USD'}`)){ renderAssets(); return; }
       a.currency = sel.value;
       markDirty('assets', {tab:'assets', action:'edit', target:a.name, field:'currency'});
       renderAssets();
@@ -257,7 +299,7 @@ function renderAssets(){
       category = trimmed;
     }
     const currency = document.getElementById('newAssetCurrency').value;
-    yearData(y).assets.push({id:uid(), name, category, currency, currentValue:0, purchasePrice:null, purchaseDate:null, linkedDebtId:null});
+    yearData(y).assets.push({id:uid(), name, category, currency, currentValue:0, purchasePrice:null, purchaseDate:null, linkedDebtId:null, pm:n12()});
     markDirty('assets', {tab:'assets', action:'add', target:name});
     renderAssets();
   });

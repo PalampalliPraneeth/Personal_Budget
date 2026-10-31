@@ -125,6 +125,7 @@ function linkDescription(category, name){
   if(category==='expense') return 'under '+name;
   if(category==='debt') return 'toward '+name;
   if(category==='investment') return 'into '+name;
+  if(category==='asset') return 'toward '+name;
   return 'under '+name;
 }
 
@@ -492,6 +493,7 @@ function renderCashFlow(){
       ${editCell(i,'debtPaid', r.debtPaid)}
       ${editCell(i,'retirement', r.retirement)}
       ${editCell(i,'invest', r.invest)}
+      ${editCell(i,'assetPaid', r.assetPaid)}
       <td style="font-weight:600; color:${r.netFlow>=0?'var(--teal-soft)':'var(--rust-soft)'}">${r.netFlow>=0?'+':''}${fmt$(r.netFlow,2)}</td>
       <td style="font-weight:700; color:var(--gold-soft)">${fmt$(r.carryOut,2)}</td>
     </tr>`;
@@ -545,12 +547,12 @@ function renderCashFlow(){
 
   const html = `
     <div class="section-title">Cash Flow · ${y}</div>
-    <p class="section-sub">What you actually have on hand: income, minus categorized spending, minus card bill payments, minus debt payments, minus your own retirement contribution, minus your own investment contributions — carried forward month over month. Every cell below is editable — type over anything to correct it for a specific month; clear a cell to go back to the calculated value.</p>
+    <p class="section-sub">What you actually have on hand: income, minus categorized spending, minus card bill payments, minus debt payments, minus your own retirement contribution, minus your own investment contributions, minus payments toward assets — carried forward month over month. Every cell below is editable — type over anything to correct it for a specific month; clear a cell to go back to the calculated value.</p>
 
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);">
       <div class="kpi-card c-gold"><div class="kpi-label">Carried in from ${mi>0?MONTHS[mi-1]:'prior year'}</div><div class="kpi-value">${fmt$(thisRow.carryIn)}</div></div>
       <div class="kpi-card c-teal"><div class="kpi-label">${MONTHS[mi]} net flow</div><div class="kpi-value">${thisRow.netFlow>=0?'+':''}${fmt$(thisRow.netFlow)}</div></div>
-      <div class="kpi-card c-rust"><div class="kpi-label">Card + debt + retirement + invest this month</div><div class="kpi-value">${fmt$(thisRow.card+thisRow.debtPaid+thisRow.retirement+thisRow.invest)}</div></div>
+      <div class="kpi-card c-rust"><div class="kpi-label">Card + debt + retirement + invest + assets this month</div><div class="kpi-value">${fmt$(thisRow.card+thisRow.debtPaid+thisRow.retirement+thisRow.invest+thisRow.assetPaid)}</div></div>
       <div class="kpi-card c-gold"><div class="kpi-label">Cash on hand, end of ${MONTHS[mi]}</div><div class="kpi-value">${fmt$(thisRow.carryOut)}</div>${deltaHtml(thisRow.carryOut, prevRow)}</div>
     </div>
 
@@ -565,7 +567,7 @@ function renderCashFlow(){
       <div class="card-head"><h3>Month by month — computed cash flow</h3></div>
       <div class="table-scroll">
         <table class="ledger">
-          <thead><tr><th>Month</th><th>Carry-in</th><th>Income</th><th>Expenses</th><th>Card Paid</th><th>Debt Paid</th><th>Retirement</th><th>Invested</th><th>Net Flow</th><th>Carry-out</th></tr></thead>
+          <thead><tr><th>Month</th><th>Carry-in</th><th>Income</th><th>Expenses</th><th>Card Paid</th><th>Debt Paid</th><th>Retirement</th><th>Invested</th><th>Assets Paid</th><th>Net Flow</th><th>Carry-out</th></tr></thead>
           <tbody id="cfBody">${tableRows}</tbody>
         </table>
       </div>
@@ -852,6 +854,13 @@ function reverseTransactionEffects(bank, y, txn){
       debt.m[idx] = roundCents(num(debt.m[idx]) - term);
     }
   }
+  if(txn.category==='asset' && txn.refId){
+    const asset = (yearData(y).assets||[]).find(a=>a.id===txn.refId);
+    if(asset && asset.pm){
+      const term = txn.refDelta!=null ? txn.refDelta : (txn.amount<0 ? Math.abs(txn.amount) : -Math.abs(txn.amount));
+      asset.pm[idx] = roundCents(num(asset.pm[idx]) - term);
+    }
+  }
   if(txn.category==='investment' && txn.refId){
     const invest = (yearData(y).investments||[]).find(inv=>inv.id===txn.refId);
     if(invest && invest.m){
@@ -885,6 +894,7 @@ function deleteBankTransaction(bank, y, txn){
     : txn.category==='expense' ? ' and that expense category'
     : txn.category==='debt' ? ' and that debt\u2019s cleared amount'
     : txn.category==='investment' ? ' and that investment\u2019s contribution total'
+    : txn.category==='asset' ? ' and that asset\u2019s paid amount'
     : txn.category==='transfer' ? ' and the other account it moved to/from'
     : '';
   if(!confirm('Delete this transaction? This will undo its effect on the balance'+warnExtra+'.')) return;
@@ -1005,6 +1015,7 @@ function txnTargetInfo(bank, y, t){
     case 'income': { const s = t.refId ? byId(yd.income, t.refId) : null; return { icon:'💰', label:'Income', target: s ? s.name : miss(t.refId) }; }
     case 'expense': { const f = t.refId ? findExpenseCategoryById(y, t.refId) : null; return { icon:'🧾', label:'Expense', target: f ? (f.group.name + ' › ' + f.cat.name) : miss(t.refId) }; }
     case 'debt': { const d = t.refId ? byId(yd.debts, t.refId) : null; return { icon:'🏦', label:'Debt payment', target: d ? d.name : miss(t.refId) }; }
+    case 'asset': { const a = t.refId ? byId(yd.assets, t.refId) : null; return { icon:'🏡', label:'Asset payment', target: a ? a.name : miss(t.refId) }; }
     case 'investment': { const i = t.refId ? byId(yd.investments, t.refId) : null; return { icon:'📈', label:'Investment', target: i ? i.name : miss(t.refId) }; }
     case 'transfer': {
       const other = t.transferPairBankId ? byId(yd.banks, t.transferPairBankId) : null; const dir = num(t.amount) >= 0 ? 'from' : 'to';
@@ -1260,6 +1271,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   const expenseGroups = yearData(y).expenseGroups || [];
   const debts = yearData(y).debts || [];
   const investments = yearData(y).investments || [];
+  const assetsList = yearData(y).assets || [];
   const otherAccounts = selectableBanks((yearData(y).banks||[]), isEdit ? editingTxn.transferPairBankId : null).filter(b=>b.id!==bank.id);
   const hasCreditDestination = otherAccounts.some(b=>b.type==='credit');
   const today = new Date();
@@ -1306,6 +1318,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
           <option value="expense" ${prefillCategory==='expense'?'selected':''}>${expenseLabel}</option>
           <option value="debt" ${prefillCategory==='debt'?'selected':''}>🏦 Debt payment (also clears it on the Debt tab)</option>
           <option value="investment" ${prefillCategory==='investment'?'selected':''}>📈 Investment contribution (adds to that holding too)</option>
+          <option value="asset" ${prefillCategory==='asset'?'selected':''}>🏡 Asset payment (house, car… — adds to what you've paid on that asset)</option>
           <option value="transfer" ${prefillCategory==='transfer'?'selected':''}>${transferLabel}</option>
           <option value="other" ${prefillCategory==='other'?'selected':''}>${otherLabel}</option>
         </select>
@@ -1342,6 +1355,17 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
       <div class="modal-field" id="amNewInvestNameWrap" style="display:none;">
         <label>New investment name</label>
         <input type="text" id="amNewInvestName" placeholder="e.g. Zerodha, Vanguard, Real Estate…">
+      </div>
+      <div class="modal-field" id="amAssetWrap">
+        <label>Which asset? <span class="hint">uses the month from the date above</span></label>
+        <select id="amAsset" style="width:100%; background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 12px; font-family:var(--font-mono); font-size:13.5px;">
+          ${assetsList.map(a=>`<option value="${a.id}" ${isEdit && editingTxn.category==='asset' && editingTxn.refId===a.id?'selected':''}>${escapeHtml(a.name)}${a.category?' · '+escapeHtml(a.category):''}</option>`).join('')}
+          <option value="__new__">+ New asset…</option>
+        </select>
+      </div>
+      <div class="modal-field" id="amNewAssetNameWrap" style="display:none;">
+        <label>New asset name</label>
+        <input type="text" id="amNewAssetName" placeholder="e.g. Flat in Pune, Plot, Car…">
       </div>
       <div class="modal-field" id="amExpenseGroupWrap">
         <label>Which group?</label>
@@ -1409,6 +1433,9 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   const debtWrap = overlay.querySelector('#amDebtWrap');
   const debtSelect = overlay.querySelector('#amDebt');
   const newDebtNameWrap = overlay.querySelector('#amNewDebtNameWrap');
+  const assetWrap = overlay.querySelector('#amAssetWrap');
+  const assetSelect = overlay.querySelector('#amAsset');
+  const newAssetNameWrap = overlay.querySelector('#amNewAssetNameWrap');
   const investWrap = overlay.querySelector('#amInvestWrap');
   const investSelect = overlay.querySelector('#amInvest');
   const newInvestNameWrap = overlay.querySelector('#amNewInvestNameWrap');
@@ -1450,6 +1477,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
     else if(cat==='transfer'){ depositLabel = 'Received from the other account (+)'; withdrawLabel = 'Sent to the other account (−)'; defaultDir = 'withdraw'; }
     else if(cat==='income'){ depositLabel = 'Received (+)'; withdrawLabel = 'Correction (−)'; defaultDir = 'deposit'; }
     else if(cat==='debt'){ depositLabel = 'Refund / correction (+)'; withdrawLabel = 'Payment made (−)'; defaultDir = 'withdraw'; }
+    else if(cat==='asset'){ depositLabel = 'Refund / correction (+)'; withdrawLabel = 'Payment made (−)'; defaultDir = 'withdraw'; }
     directionSelect.options[0].textContent = depositLabel;
     directionSelect.options[1].textContent = withdrawLabel;
     if(!directionTouched) directionSelect.value = defaultDir;
@@ -1468,6 +1496,9 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
 
     debtWrap.style.display = cat==='debt' ? 'block' : 'none';
     newDebtNameWrap.style.display = (cat==='debt' && debtSelect.value==='__new__') ? 'block' : 'none';
+
+    assetWrap.style.display = cat==='asset' ? 'block' : 'none';
+    newAssetNameWrap.style.display = (cat==='asset' && assetSelect.value==='__new__') ? 'block' : 'none';
 
     investWrap.style.display = cat==='investment' ? 'block' : 'none';
     newInvestNameWrap.style.display = (cat==='investment' && investSelect.value==='__new__') ? 'block' : 'none';
@@ -1500,6 +1531,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   incomeSrcSelect.addEventListener('change', syncVisibility);
   expenseCatSelect.addEventListener('change', syncVisibility);
   debtSelect.addEventListener('change', syncVisibility);
+  assetSelect.addEventListener('change', syncVisibility);
   investSelect.addEventListener('change', syncVisibility);
   otherModeSelect.addEventListener('change', syncVisibility);
   syncVisibility();
@@ -1674,6 +1706,34 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
         debt.m[monthIdx] = roundCents(prevVal + delta);
         refType = 'debt'; refId = debtId; refDelta = delta;
         linkedName = linkedName || debt.name;
+      }
+    }
+
+    // 3b-2. If tagged Asset payment, ADD (or, on a refund/correction, subtract) from that asset's
+    //       "paid" month — same pattern as Debt above, converting from this bank's currency into the
+    //       asset's own (a payment from a USD bank toward a ₹ flat is converted at that month's rate).
+    if(category==='asset'){
+      const assetList = yearData(y).assets || (yearData(y).assets = []);
+      let assetId = assetSelect.value;
+      if(assetId==='__new__'){
+        const newAssetName = overlay.querySelector('#amNewAssetName').value.trim();
+        if(!newAssetName){ overlay.querySelector('#amNewAssetName').focus(); return; }
+        const newAsset = {id:uid(), name:newAssetName, category:'Other', currency: bank.currency || 'USD', currentValue:0, purchasePrice:null, purchaseDate:null, linkedDebtId:null, pm:n12()};
+        assetList.push(newAsset);
+        assetId = newAsset.id;
+        linkedName = newAssetName;
+      }
+      const asset = assetList.find(a=>a.id===assetId);
+      if(asset){
+        if(!asset.pm) asset.pm = n12();
+        if(!asset.currency) asset.currency = 'USD';
+        const amountInAssetCurrency = convertCurrency(amount, bank.currency, asset.currency, y, monthIdx);
+        const prevVal = num(asset.pm[monthIdx]);
+        // Withdraw (amount<0) = a payment made, raises what's paid. Deposit (amount>0) = a refund/correction, lowers it.
+        const delta = amountInAssetCurrency<0 ? Math.abs(amountInAssetCurrency) : -Math.abs(amountInAssetCurrency);
+        asset.pm[monthIdx] = roundCents(prevVal + delta);
+        refType = 'asset'; refId = assetId; refDelta = delta;
+        linkedName = linkedName || asset.name;
       }
     }
 

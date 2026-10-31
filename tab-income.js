@@ -62,6 +62,7 @@ function renderIncome(){
     <div class="card">
       <div class="card-head"><h3>Income trend</h3></div>
       <div class="chart-box"><canvas id="chartIncomeTrend"></canvas></div>
+      <div class="section-sub" id="incomeSelNote" style="margin:8px 0 0;">Tip: click a source's name under the chart to hide or show it — the dashed Total line follows what is shown.</div>
     </div>
   `;
   document.getElementById('panel-income').innerHTML = html;
@@ -82,15 +83,46 @@ function renderIncome(){
   });
 
   destroyChart('incomeTrend');
+  /* The dashed "Total" line is the sum of the sources that are currently SHOWN. Clicking a source's name in the legend
+     hides/shows it, and the Total (plus the note under the chart) is recalculated right then. (Before, Total was a fixed
+     precomputed line, so hiding sources never changed it.) */
+  const sourceCount = items.length;
+  const sourceData = items.map(it => it.m.map((v,mi)=>nativeMonthToUsd(v, it.currency, y, mi)));
+  const fmtMoney = v => fmt$(v, 0);
+  const refreshIncomeTotal = (chart)=>{
+    if(!chart) return;
+    const shownIdx = [];
+    for(let i=0;i<sourceCount;i++){ if(chart.isDatasetVisible(i)) shownIdx.push(i); }
+    const totalDs = chart.data.datasets[sourceCount];
+    if(totalDs){
+      totalDs.data = MONTHS.map((_,mi)=> shownIdx.reduce((a,i)=> a + num(sourceData[i][mi]), 0));
+      totalDs.label = shownIdx.length === sourceCount ? 'Total' : 'Total (shown sources)';
+    }
+    const note = document.getElementById('incomeSelNote');
+    if(note){
+      const yearSum = shownIdx.reduce((a,i)=> a + sumArr(sourceData[i]), 0);
+      note.innerHTML = shownIdx.length === sourceCount
+        ? 'Tip: click a source\'s name under the chart to hide or show it — the dashed Total line follows what is shown.'
+        : `Showing <b>${shownIdx.length} of ${sourceCount}</b> sources — total for the year: <b style="color:var(--gold-soft)">${fmtMoney(yearSum)}</b>. Click a name to show it again.`;
+    }
+  };
   charts.incomeTrend = safeChart(document.getElementById('chartIncomeTrend'), {
     type:'line',
     data:{ labels:MONTHS, datasets: items.map((it,i)=>({
       // Charted in USD so every source shares one axis — a raw INR figure
       // plotted next to a raw USD figure would silently mislead here.
-      label: it.name, data: it.m.map((v,mi)=>nativeMonthToUsd(v, it.currency, y, mi)), borderColor: PALETTE[i%PALETTE.length], backgroundColor:'transparent', tension:.3, spanGaps:true
+      label: it.name, data: sourceData[i], borderColor: PALETTE[i%PALETTE.length], backgroundColor:'transparent', tension:.3, spanGaps:true
     })).concat([{label:'Total', data:totals, borderColor:'#EEE7D8', borderDash:[4,3], tension:.3}]) },
     options:{ responsive:true, maintainAspectRatio:false,
-      plugins:{legend:{labels:{boxWidth:10,boxHeight:10, font:{size:10}}}},
+      plugins:{legend:{
+        labels:{boxWidth:10,boxHeight:10, font:{size:10}},
+        onClick:(e, legendItem, legend)=>{
+          const chart = legend.chart, i = legendItem.datasetIndex;
+          chart.setDatasetVisibility(i, !chart.isDatasetVisible(i));
+          refreshIncomeTotal(chart);
+          chart.update();
+        }
+      }},
       scales:{ y:{grid:{color:'#26332F'}, ticks:{callback:v=>'$'+v}}, x:{grid:{display:false}} } }
   });
 }

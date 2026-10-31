@@ -1220,6 +1220,35 @@ function debtPaymentTotals(y){
   yearData(y).debts.forEach(d=> d.m.forEach((v,i)=> out[i]+=nativeMonthToUsd(v, d.currency, y, i)));
   return out;
 }
+/* Money paid from your bank accounts toward assets (a house, a car...), logged from Cash Flow -> + Add money ->
+   "Asset payment". asset.pm[i] is that month's payment in the ASSET'S own currency (like a debt's monthly array).
+   It leaves your pocket the moment it's paid, so Cash Flow subtracts it too (see computeCashFlow). */
+function assetPaymentTotals(y){
+  const out = n12().map(()=>0);
+  (yearData(y).assets||[]).forEach(a => (a.pm||[]).forEach((v,i)=>{ if(i<12) out[i] += nativeMonthToUsd(v, a.currency, y, i); }));
+  return out;
+}
+/* Everything paid toward one asset, across ALL years (an asset is the same asset every year; matched by sid).
+   Totals come from the monthly amounts; the list comes from the bank transactions that made them. */
+function assetPaymentsAllYears(asset){
+  const out = { native: 0, usd: 0, count: 0, list: [] };
+  if(!asset) return out;
+  Object.keys(DATA || {}).filter(k => /^\d{4}$/.test(k)).sort().forEach(yk => {
+    const yd = DATA[yk]; if(!yd) return;
+    const a = (yd.assets || []).find(x => x && ((asset.sid && x.sid === asset.sid) || x.id === asset.id));
+    if(!a) return;
+    (a.pm || []).forEach((v,i)=>{ if(i<12){ out.native += num(v); out.usd += nativeMonthToUsd(v, a.currency, Number(yk), i); } });
+    (yd.banks || []).forEach(b => (b.transactions || []).forEach(t => {
+      if(!t || t.refType !== 'asset' || t.refId !== a.id) return;
+      out.list.push({ year: Number(yk), date: t.date || '', bankName: b.name, bankCurrency: b.currency || 'USD',
+        bankAmount: Math.abs(num(t.amount)), refund: num(t.amount) > 0,
+        amount: t.refDelta != null ? num(t.refDelta) : Math.abs(num(t.amount)), currency: a.currency || 'USD', note: t.userNote || '' });
+    }));
+  });
+  out.list.sort((p,q) => String(q.date).localeCompare(String(p.date)));
+  out.count = out.list.length;
+  return out;
+}
 /* Investment contributions, mirroring retirementSelfContribTotals below —
    both represent money that left your pocket the moment it was diverted,
    so both need to reduce Cash Flow's Net Flow the same way. inv.m[i] is
@@ -1293,6 +1322,8 @@ function computeCashFlow(y){
   // deliberately excluded: it never passed through your income, so it
   // can't be a cash outflow of yours.
   const retBase = retirementSelfContribTotals(y);
+  // Payments from your bank toward assets (house, car...) also left your pocket the moment they were paid.
+  const assetBase = assetPaymentTotals(y);
   // BUGFIX: an investment contribution has the exact same "leaves your
   // pocket the moment it's diverted" property as a retirement contribution
   // above — the Sankey ("Where it went") already treats it as an outflow
@@ -1311,18 +1342,20 @@ function computeCashFlow(y){
     const debtPaid = cfOverride(y,i,'debtPaid') ?? debtBase[i];
     const retirement = cfOverride(y,i,'retirement') ?? retBase[i];
     const invest = cfOverride(y,i,'invest') ?? investBase[i];
+    const assetPaid = cfOverride(y,i,'assetPaid') ?? assetBase[i];
     const carryInOverride = cfOverride(y,i,'carryIn');
     const carryIn = carryInOverride!==undefined ? carryInOverride : running;
-    const netFlow = income - expenses - card - debtPaid - retirement - invest;
+    const netFlow = income - expenses - card - debtPaid - retirement - invest - assetPaid;
     const carryOut = carryIn + netFlow;
     rows.push({
-      income, expenses, card, debtPaid, retirement, invest, netFlow, carryIn, carryOut,
+      income, expenses, card, debtPaid, retirement, invest, assetPaid, netFlow, carryIn, carryOut,
       incomeOverridden: cfOverride(y,i,'income')!==undefined,
       expensesOverridden: cfOverride(y,i,'expenses')!==undefined,
       cardOverridden: cfOverride(y,i,'card')!==undefined,
       debtPaidOverridden: cfOverride(y,i,'debtPaid')!==undefined,
       retirementOverridden: cfOverride(y,i,'retirement')!==undefined,
       investOverridden: cfOverride(y,i,'invest')!==undefined,
+      assetPaidOverridden: cfOverride(y,i,'assetPaid')!==undefined,
       carryInOverridden: carryInOverride!==undefined
     });
     running = carryOut;
