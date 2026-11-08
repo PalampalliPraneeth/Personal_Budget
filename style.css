@@ -81,7 +81,7 @@ a{color:var(--gold-soft);}
 .sidebar-collapse-btn:hover{ color:var(--gold-soft); }
 .collapse-arrow{ transition:transform .18s ease; }
 
-/* Collapsed: icons only, no labels/brand text â€” a compact rail */
+/* Collapsed: icons only, no labels/brand text Ã¢â‚¬â€ a compact rail */
 .sidebar.collapsed{ width:64px; }
 .sidebar.collapsed .sidebar-brand-text,
 .sidebar.collapsed .tab-label,
@@ -155,7 +155,7 @@ a{color:var(--gold-soft);}
   .sidebar.collapsed .sidebar-brand{ justify-content:flex-start; padding:20px 18px 16px; }
   .sidebar.collapsed .side-nav .tab-btn{ justify-content:flex-start; padding:10px 12px; border-radius:0 8px 8px 0; }
   .sidebar.mobile-open{ transform:translateX(0); }
-  .sidebar-collapse-btn{ display:none; } /* collapsing doesn't make sense for an overlay drawer ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â close it instead */
+  .sidebar-collapse-btn{ display:none; } /* collapsing doesn't make sense for an overlay drawer ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â close it instead */
   .main-col{ width:100%; }
   .wrap{ padding-top:64px; } /* room for the fixed hamburger button */
 }
@@ -419,7 +419,7 @@ table.ledger td{padding:7px 8px; text-align:right; border-bottom:1px solid var(-
 table.ledger td:first-child{text-align:left; font-family:var(--font-body); color:var(--text); white-space:normal; min-width:180px;}
 table.ledger td{vertical-align:middle;}
 /* Every row's height should come from the same source (line-height + padding),
-   never from how long one category's name happens to be Ã¢â‚¬â€ a 2-line name
+   never from how long one category's name happens to be ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a 2-line name
    made just that row taller than its neighbors, which is what looked like
    the grid "not lining up" row to row. Truncating the name with an ellipsis
    (full name still available on hover) keeps every row exactly one line. */
@@ -891,3 +891,15 @@ select.input{ appearance:none; -webkit-appearance:none; padding-right:26px; curs
   .pill{ padding:8px 13px; font-size:12px; }
   .input{ font-size:13px; padding:8px 10px; }
 }
+
+/* ---- Holdings: merged P&L column + day-change filter bar ---- */
+.pl-cell{ white-space:nowrap; }
+.pl-l1{ font-weight:600; }
+.pl-l2{ font-size:11.5px; font-weight:600; font-family:var(--font-mono); margin-top:2px; }
+.pl-lbl{ font-size:10px; font-weight:400; color:var(--text-dim); margin-right:5px; letter-spacing:.03em; text-transform:uppercase; }
+.pl-th-sub{ display:block; font-size:10px; font-weight:400; opacity:.7; text-transform:none; letter-spacing:0; }
+.dayf-bar{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; width:100%; }
+.dayf-chip{ font-family:var(--font-mono); font-size:11.5px; padding:5px 11px; border-radius:7px; border:1px solid var(--line); background:var(--bg-card); color:var(--text); cursor:pointer; }
+.dayf-chip.on{ background:var(--bg-card-hi); color:var(--gold-soft); border-color:var(--gold); }
+.dayf-lbl{ font-family:var(--font-mono); font-size:11.5px; color:var(--text-dim); margin-left:8px; }
+.dayf-ctl{ background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:5px 8px; font-family:var(--font-mono); font-size:12px; }

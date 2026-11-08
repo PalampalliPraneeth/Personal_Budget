@@ -1220,12 +1220,80 @@ function openSellModal(h, onConfirm){
   qtyEl.focus(); qtyEl.select();
 }
 
+/* ---------- Holdings sort + day-change filter rules (pure functions, no DOM) ---------- */
+const HoldingsViewLogic = (function(){
+  const SORTS = ['valueDesc','valueAsc','nameAsc','nameDesc','investedDesc','investedAsc','plDesc','plAsc',
+                 'plPctDesc','plPctAsc','type','dayplDesc','dayplAsc','dayPctDesc','dayPctAsc'];
+  const DAY_MODES = ['all','up','dn'];
+  const DAY_OPS = ['ge','le'];
+
+  const isNum = v => typeof v === 'number' && isFinite(v);
+
+  /* Today's % move for a row, or null when unknown. */
+  function dayPct(r){ return r && isNum(r.dayChangePct) ? r.dayChangePct : null; }
+
+  /* Keeps rows matching: mode (all | up today | down today) AND an optional threshold on day change %.
+     thr: '' / null / NaN = no threshold. A row with no day data is dropped whenever any day filter is active. */
+  function dayFilterRows(rows, mode, op, thr){
+    const t = (thr === '' || thr === null || thr === undefined) ? NaN : Number(thr);
+    const hasThr = isFinite(t);
+    if(mode !== 'up' && mode !== 'dn' && !hasThr) return rows;
+    return rows.filter(r => {
+      const d = dayPct(r);
+      if(d === null) return false;
+      if(mode === 'up' && !(d > 0)) return false;
+      if(mode === 'dn' && !(d < 0)) return false;
+      if(hasThr){
+        if(op === 'le' ? d > t : d < t) return false;
+      }
+      return true;
+    });
+  }
+
+  /* Day columns sort with "no data" ALWAYS last, in both directions. */
+  function byNullable(get, dir){
+    return (a, b) => {
+      const x = get(a), y = get(b);
+      if(x === null && y === null) return 0;
+      if(x === null) return 1;
+      if(y === null) return -1;
+      return dir === 'asc' ? x - y : y - x;
+    };
+  }
+
+  function comparator(mode){
+    const dayPl = r => (dayPct(r) !== null && isNum(r.dayPLUSD)) ? r.dayPLUSD : null;
+    const plPct = r => isNum(r.plPct) ? r.plPct : 0;
+    switch(mode){
+      case 'nameAsc':      return (a,b) => (a.name||'').localeCompare(b.name||'');
+      case 'nameDesc':     return (a,b) => (b.name||'').localeCompare(a.name||'');
+      case 'investedDesc': return (a,b) => b.invested - a.invested;
+      case 'investedAsc':  return (a,b) => a.invested - b.invested;
+      case 'plDesc':       return (a,b) => b.plNet - a.plNet;
+      case 'plAsc':        return (a,b) => a.plNet - b.plNet;
+      case 'plPctDesc':    return (a,b) => plPct(b) - plPct(a);
+      case 'plPctAsc':     return (a,b) => plPct(a) - plPct(b);
+      case 'valueAsc':     return (a,b) => a.currentValue - b.currentValue;
+      case 'type':         return (a,b) => (a.type||'').localeCompare(b.type||'') || b.currentValue - a.currentValue;
+      case 'dayplDesc':    return byNullable(dayPl, 'desc');
+      case 'dayplAsc':     return byNullable(dayPl, 'asc');
+      case 'dayPctDesc':   return byNullable(dayPct, 'desc');
+      case 'dayPctAsc':    return byNullable(dayPct, 'asc');
+      default:             return (a,b) => b.currentValue - a.currentValue;
+    }
+  }
+
+  function sortRows(rows, mode){ return [...rows].sort(comparator(mode)); }
+
+  return { SORTS, DAY_MODES, DAY_OPS, dayPct, dayFilterRows, comparator, sortRows };
+})();
+
 /* ---------- Saved view (remembers how you left the Holdings screen) ----------
    Remembers: the table's sort order and Type filter, the region pill, the Holdings/Recurring/Watchlist/Sold
    switch, and the sort + Type picked on the Top Gainers and Top Losers cards. Stored under its own key (NOT inside
    your ledger data), so changing a view never marks the ledger "unsaved" and never touches your numbers. */
 const HOLDINGS_VIEW_KEY = 'ledger:ui:holdingsView:v1';
-const HOLDINGS_SORTS = ['valueDesc','valueAsc','nameAsc','nameDesc','investedDesc','investedAsc','plDesc','plAsc','type','dayplDesc','dayplAsc'];
+const HOLDINGS_SORTS = HoldingsViewLogic.SORTS;
 const MOVERS_SORTS = ['pct','pl','value'];
 const MOVERS_SORT_LABELS = { pct:'Day change %', pl:'Day P&L ($)', value:'Holding value' };
 let _holdingsViewLoaded = false;
@@ -1233,6 +1301,9 @@ function _hvClean(v){
   const out = {};
   if(!v || typeof v !== 'object') return out;
   if(HOLDINGS_SORTS.includes(v.sort)) out.sort = v.sort;
+  if(HoldingsViewLogic.DAY_MODES.includes(v.dayMode)) out.dayMode = v.dayMode;
+  if(HoldingsViewLogic.DAY_OPS.includes(v.dayOp)) out.dayOp = v.dayOp;
+  if(typeof v.dayThr === 'string' && (v.dayThr === '' || isFinite(Number(v.dayThr)))) out.dayThr = v.dayThr.slice(0, 8);
   if(v.types === null) out.types = null;
   else if(Array.isArray(v.types)){
     const t = v.types.filter(x => HOLDING_TYPES.includes(x));
@@ -1248,6 +1319,9 @@ function _hvClean(v){
 }
 function _hvApply(v){
   if(v.sort !== undefined) state.holdingsSort = v.sort;
+  if(v.dayMode !== undefined) state.holdingsDayMode = v.dayMode;
+  if(v.dayOp !== undefined) state.holdingsDayOp = v.dayOp;
+  if(v.dayThr !== undefined) state.holdingsDayThr = v.dayThr;
   if(v.types !== undefined) state.holdingsTypeFilter = v.types;
   if(v.region !== undefined) state.holdingsRegion = v.region;
   if(v.subView !== undefined) state.holdingsSubView = v.subView;
@@ -1255,7 +1329,7 @@ function _hvApply(v){
   if(v.loss) state.moversLoss = v.loss;
 }
 function _hvSnapshot(){
-  return { sort: state.holdingsSort, types: state.holdingsTypeFilter, region: state.holdingsRegion, subView: state.holdingsSubView,
+  return { sort: state.holdingsSort, dayMode: state.holdingsDayMode, dayOp: state.holdingsDayOp, dayThr: state.holdingsDayThr, types: state.holdingsTypeFilter, region: state.holdingsRegion, subView: state.holdingsSubView,
            gain: state.moversGain, loss: state.moversLoss };
 }
 function saveHoldingsView(){
@@ -1305,6 +1379,9 @@ function renderHoldings(){
   if(state.holdingsTypeFilterOpen === undefined) state.holdingsTypeFilterOpen = false;
   if(state.holdingsSort === undefined) state.holdingsSort = 'valueDesc';
   if(state.holdingsFilter === undefined) state.holdingsFilter = '';
+  if(state.holdingsDayMode === undefined) state.holdingsDayMode = 'all';   // all | up | dn  (today's move)
+  if(state.holdingsDayOp === undefined) state.holdingsDayOp = 'ge';       // ge = at least, le = at most
+  if(state.holdingsDayThr === undefined) state.holdingsDayThr = '';        // day change % threshold, '' = off
   if(!state.moversGain) state.moversGain = { sort:'pct', type:'ALL' };
   if(!state.moversLoss) state.moversLoss = { sort:'pct', type:'ALL' };
 
@@ -1338,22 +1415,10 @@ function renderHoldings(){
     ? rows.filter(r => ((r.name||'')+' '+(r.symbol||'')+' '+(r.type||'')).toLowerCase().includes(filterText))
     : rows;
   
+  filteredRows = HoldingsViewLogic.dayFilterRows(filteredRows, state.holdingsDayMode, state.holdingsDayOp, state.holdingsDayThr);
+
   const sortMode = state.holdingsSort || 'valueDesc';
-  filteredRows = [...filteredRows].sort((a,b) => {
-    switch(sortMode){
-      case 'nameAsc': return (a.name||'').localeCompare(b.name||'');
-      case 'nameDesc': return (b.name||'').localeCompare(a.name||'');
-      case 'investedDesc': return b.invested - a.invested;
-      case 'investedAsc': return a.invested - b.invested;
-      case 'plDesc': return b.plNet - a.plNet;
-      case 'plAsc': return a.plNet - b.plNet;
-      case 'valueAsc': return a.currentValue - b.currentValue;
-      case 'type': return (a.type||'').localeCompare(b.type||'') || b.currentValue - a.currentValue;
-      case 'dayplDesc': return (b.dayPLUSD||0) - (a.dayPLUSD||0);
-      case 'dayplAsc': return (a.dayPLUSD||0) - (b.dayPLUSD||0);
-      default: return b.currentValue - a.currentValue;
-    }
-  });
+  filteredRows = HoldingsViewLogic.sortRows(filteredRows, sortMode);
 
   /* ---- Pagination (All Platforms table only, 15 per page) ---- */
   const HOLDINGS_PAGE_SIZE = 15;
@@ -1582,16 +1647,36 @@ function renderHoldings(){
      in the per-platform table instead) to stay less cluttered, and groups
      Day Chg right next to Unrealized P&L rather than up by LTP. */
   const typeTh = `<th id="typeFilterTh" style="cursor:pointer; white-space:nowrap;" title="Filter by type">Type <span id="typeFilterIcon" style="opacity:.75;">🔽</span></th>`;
+  const plTh = `<th class="pl-th" style="min-width:150px;" title="Top line: unrealized P&L (all-time vs your avg cost). Bottom line: today's P&L and today's % change. Hover a row for the per-share move.">P&L <span class="pl-th-sub">Unrealized / Today</span></th>`;
   const thead = isAll
-    ? `<tr><th class="pin-col-1">Name</th><th>Qty</th><th>Avg Price</th><th data-tip="Last Traded Price" class="has-tip">LTP</th><th>Invested</th><th>Current Value</th><th>Unrealized P&L</th><th style="min-width:70px;">Day Chg</th><th>Day P&L</th>${typeTh}<th>Platforms</th></tr>`
-    : `<tr><th class="pin-col-1" style="width:72px;min-width:72px;max-width:72px;">Symbol</th><th class="pin-col-2" style="min-width:140px;">Name</th>${typeTh}<th>Qty</th><th>Avg Price</th><th data-tip="Last Traded Price" class="has-tip">LTP</th><th style="min-width:70px;">Day Chg</th><th>Invested</th><th>Current Value</th><th>Unrealized P&L</th><th>Day P&L</th><th data-tip="Calculated automatically from your earliest snapshot this year — hover a row's value to see the exact baseline" class="has-tip">YTD P&L</th><th></th></tr>`;
+    ? `<tr><th class="pin-col-1">Name</th><th>Qty</th><th>Avg Price</th><th data-tip="Last Traded Price" class="has-tip">LTP</th><th>Invested</th><th>Current Value</th>${plTh}${typeTh}<th>Platforms</th></tr>`
+    : `<tr><th class="pin-col-1" style="width:72px;min-width:72px;max-width:72px;">Symbol</th><th class="pin-col-2" style="min-width:140px;">Name</th>${typeTh}<th>Qty</th><th>Avg Price</th><th data-tip="Last Traded Price" class="has-tip">LTP</th><th>Invested</th><th>Current Value</th>${plTh}<th data-tip="Calculated automatically from your earliest snapshot this year — hover a row's value to see the exact baseline" class="has-tip">YTD P&L</th><th></th></tr>`;
 
   /* ---- OPEN table body ---- */
   const tbody = pageRows.map(r => {
     const plColor = (v) => v>=0 ? 'var(--teal-soft)' : 'var(--rust-soft)';
+    /* Merged P&L cell: line 1 = unrealized P&L ($ + %), line 2 = today's P&L ($) + day change (%). */
+    const dayKnown = r.dayChangePct !== null && r.dayChangePct !== undefined && isFinite(r.dayChangePct);
+    const dayPlTxt = (r.dayPLUSD !== null && r.dayPLUSD !== undefined && isFinite(r.dayPLUSD))
+      ? (isAll ? (r.dayPLUSD>=0?'+':'')+fmt$(r.dayPLUSD,2) : (r.dayPLUSD>=0?'+':'')+r.dDayPl) : null;
+    const dayPctTxt = dayKnown ? (r.dayChangePct>=0?'+':'')+r.dayChangePct.toFixed(2)+'%' : null;
+    const perShareTxt = isAll
+      ? ((r.dayChgPerShareUSD !== null && r.dayChgPerShareUSD !== undefined && isFinite(r.dayChgPerShareUSD)) ? (r.dayChgPerShareUSD>=0?'+':'')+fmt$(r.dayChgPerShareUSD,2) : null)
+      : (r.dDayChgAmt !== null && r.dDayChgAmt !== undefined ? (r.dayChangePct>=0?'+':'')+r.dDayChgAmt : null);
+    const dayTipParts = [];
+    if(perShareTxt) dayTipParts.push('Per share today: ' + perShareTxt);
+    if(!isAll && r.tDayPl) dayTipParts.push('Today: ' + r.tDayPl);
+    const dayTip = dayTipParts.length ? ` title="${dayTipParts.join(' · ')}"` : '';
+    const dayColorStack = dayKnown ? plColor(r.dayPLUSD||0) : 'var(--text-dim)';
+    const dayLine = dayKnown
+      ? [dayPlTxt, dayPctTxt ? '('+dayPctTxt+')' : ''].filter(Boolean).join(' ')
+      : '—';
+    const plPctSpan = `<span style="font-size:11px;opacity:.75;">(${r.plPct>=0?'+':''}${pct(r.plPct)})</span>`;
+    const plCell = (isAll
+      ? `<td class="pl-cell"><div class="pl-l1" style="color:${plColor(r.plNet)}">${r.plNet>=0?'+':''}${fmt$(r.plNet,2)} ${plPctSpan}</div>`
+      : `<td class="pl-cell"><div class="pl-l1" style="color:${plColor(r.plNet)}"${r.tPl?` title="${r.tPl}"`:''}>${r.plNet>=0?'+':''}${r.dPl} ${plPctSpan}</div>`)
+      + `<div class="pl-l2"${dayTip} style="color:${dayColorStack};"><span class="pl-lbl">Today</span>${dayLine}</div></td>`;
     if(isAll){
-      const dayColor = r.dayChangePct===null ? 'var(--text-dim)' : (r.dayChangePct>=0 ? 'var(--good)' : 'var(--danger)');
-      const dayPlColor = r.dayChangePct===null ? 'var(--text-dim)' : plColor(r.dayPLUSD||0);
       return `<tr>
         <td class="pin-col-1">${escapeHtml(r.name)}</td>
         <td data-tip="${r.qty}" class="has-tip">${(r.qty||0).toFixed(2)}</td>
@@ -1599,9 +1684,7 @@ function renderHoldings(){
         <td>${r.priceUnknown ? '—' : fmt$(r.currentPrice,2)}</td>
         <td style="font-weight:600;">${fmt$(r.invested,2)}</td>
         <td style="font-weight:600;color:var(--gold-soft);">${fmt$(r.currentValue,2)}</td>
-        <td style="font-weight:600;color:${plColor(r.plNet)}">${r.plNet>=0?'+':''}${fmt$(r.plNet,2)} <span style="font-size:11px;opacity:.75;">(${r.plPct>=0?'+':''}${pct(r.plPct)})</span></td>
-        <td style="color:${dayColor}; font-weight:600; font-family:var(--font-mono); font-size:11.5px;">${r.dayChangePct===null?'—':(r.dayChangePct>=0?'+':'')+fmt$(r.dayChgPerShareUSD,2)+' ('+(r.dayChangePct>=0?'+':'')+r.dayChangePct.toFixed(2)+'%)'}</td>
-        <td style="font-weight:600;color:${dayPlColor};">${r.dayChangePct===null?'—':(r.dayPLUSD>=0?'+':'')+fmt$(r.dayPLUSD,2)}</td>
+        ${plCell}
         <!-- Symbol and YTD P&L columns intentionally omitted from All Platforms — see per-platform table below -->
         <td><span class="debt-tag">${r.type}</span></td>
         <td><span class="debt-tag" style="font-size:10px;">${r.platforms.join(', ')}</span></td>
@@ -1617,11 +1700,9 @@ function renderHoldings(){
       <td class="editable has-tip" contenteditable="true" data-f="qty" data-id="${r.id}" data-raw="${r.qty}" data-tip="${r.qty}">${(r.qty||0).toFixed(2)}</td>
       <td class="editable" contenteditable="true" data-f="avgPrice" data-id="${r.id}" ${tip(r.tAvg)} data-raw="${r.avgPrice}">${r.dAvg}</td>
       <td class="editable" contenteditable="true" data-f="currentPrice" data-id="${r.id}" ${tip(r.tCur)} data-raw="${r.currentPrice}">${r.dCur}</td>
-      <td style="color:${r.dayChangeColor}; font-weight:600; font-family:var(--font-mono); font-size:11.5px;" ${r.tDayChgAmt?`data-tip="${r.tDayChgAmt}" class="has-tip"`:''}>${r.dDayChgAmt===null?'—':(r.dayChangePct>=0?'+':'')+r.dDayChgAmt+' ('+r.dayChangeStr+')'}</td>
       <td style="font-weight:600;" ${tip(r.tInv)}>${r.dInv}</td>
       <td style="font-weight:600;color:var(--gold-soft);" ${tip(r.tVal)}>${r.dVal}</td>
-      <td style="font-weight:600;color:${plColor(r.plNet)}" ${tip(r.tPl)}>${r.plNet>=0?'+':''}${r.dPl} <span style="font-size:11px;opacity:.75;">(${r.plPct>=0?'+':''}${pct(r.plPct)})</span></td>
-      <td style="font-weight:600;color:${r.dayChangePct===null?'var(--text-dim)':plColor(r.dayPLUSD||0)};" ${tip(r.tDayPl)}>${r.dayChangePct===null?'—':(r.dayPLUSD>=0?'+':'')+r.dDayPl}</td>
+      ${plCell}
       <td style="color:${plColor(r.ytdNet)}" title="${r.ytdBaselineNote}">${r.ytdNet>=0?'+':''}${r.dYtdPl} <span style="font-size:11px;opacity:.75;">(${r.ytdPct>=0?'+':''}${pct(r.ytdPct)})</span></td>
       <td style="white-space:nowrap;"><button class="btn small" data-buyh="${r.id}" title="Record a one-off purchase, dated today (or whichever date you pick)" style="margin-right:4px;">+ Buy</button><button class="btn small sell" data-sellh="${r.id}">Sell</button> <button class="btn small" data-recurh="${r.id}" title="Set up a recurring buy" style="margin-left:4px;">🔁</button> <button class="btn small" data-editlots="${r.id}" title="Edit or correct individual buy/sell lots" style="margin-left:4px;">📝</button> <span class="row-del" data-delh="${r.id}" title="Delete this holding entirely">✕</span></td>
     </tr>`;
@@ -1950,20 +2031,33 @@ function renderHoldings(){
             <option value="nameDesc" ${sortMode==='nameDesc'?'selected':''}>Sort: Name Z→A</option>
             <option value="investedDesc" ${sortMode==='investedDesc'?'selected':''}>Sort: Invested (high→low)</option>
             <option value="investedAsc" ${sortMode==='investedAsc'?'selected':''}>Sort: Invested (low→high)</option>
-            <option value="plDesc" ${sortMode==='plDesc'?'selected':''}>Sort: P&L (high→low)</option>
-            <option value="plAsc" ${sortMode==='plAsc'?'selected':''}>Sort: P&L (low→high)</option>
+            <option value="plDesc" ${sortMode==='plDesc'?'selected':''}>Sort: Unrealized P&L $ (high→low)</option>
+            <option value="plAsc" ${sortMode==='plAsc'?'selected':''}>Sort: Unrealized P&L $ (low→high)</option>
+            <option value="plPctDesc" ${sortMode==='plPctDesc'?'selected':''}>Sort: Unrealized P&L % (high→low)</option>
+            <option value="plPctAsc" ${sortMode==='plPctAsc'?'selected':''}>Sort: Unrealized P&L % (low→high)</option>
             <option value="type" ${sortMode==='type'?'selected':''}>Sort: Type</option>
-            <option value="dayplDesc" ${sortMode==='dayplDesc'?'selected':''}>Sort: Day P&L (high→low)</option>
-            <option value="dayplAsc" ${sortMode==='dayplAsc'?'selected':''}>Sort: Day P&L (low→high)</option>
+            <option value="dayplDesc" ${sortMode==='dayplDesc'?'selected':''}>Sort: Today P&L $ (high→low)</option>
+            <option value="dayplAsc" ${sortMode==='dayplAsc'?'selected':''}>Sort: Today P&L $ (low→high)</option>
+            <option value="dayPctDesc" ${sortMode==='dayPctDesc'?'selected':''}>Sort: Day change % (high→low)</option>
+            <option value="dayPctAsc" ${sortMode==='dayPctAsc'?'selected':''}>Sort: Day change % (low→high)</option>
           </select>
         </div>
         <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-dim);">${isAll && holdingsTotalPages>1 ? `Showing ${pageRows.length ? (state.holdingsPage-1)*HOLDINGS_PAGE_SIZE+1 : 0}–${(state.holdingsPage-1)*HOLDINGS_PAGE_SIZE+pageRows.length} of ${filteredRows.length}` : `Showing ${filteredRows.length} of ${rows.length}`}</span>
+        <div class="dayf-bar" id="dayFilterBar">
+          <button class="dayf-chip ${state.holdingsDayMode==='all'?'on':''}" data-daymode="all">All</button>
+          <button class="dayf-chip ${state.holdingsDayMode==='up'?'on':''}" data-daymode="up">Up today</button>
+          <button class="dayf-chip ${state.holdingsDayMode==='dn'?'on':''}" data-daymode="dn">Down today</button>
+          <span class="dayf-lbl">Day change %</span>
+          <select id="hDayOp" class="dayf-ctl" style="width:54px;"><option value="ge" ${state.holdingsDayOp==='ge'?'selected':''}>≥</option><option value="le" ${state.holdingsDayOp==='le'?'selected':''}>≤</option></select>
+          <input type="number" id="hDayThr" class="dayf-ctl" step="0.1" placeholder="e.g. 2" value="${state.holdingsDayThr||''}" style="width:74px;">
+          ${(state.holdingsDayMode!=='all' || (state.holdingsDayThr!=='' && state.holdingsDayThr!==undefined)) ? '<button class="dayf-chip" id="hDayClear" title="Clear day filters">Clear</button>' : ''}
+        </div>
       </div>
       ${typeFilterPanelHtml}
       <div class="table-scroll">
         <table class="ledger">
           <thead>${thead}</thead>
-            <tbody id="holdingsBody">${pageRows.length ? tbody : `<tr><td colspan="${isAll?11:13}" style="color:var(--text-faint);text-align:center;padding:20px;">No holdings match your filter.</td></tr>`}</tbody>
+            <tbody id="holdingsBody">${pageRows.length ? tbody : `<tr><td colspan="${isAll?9:11}" style="color:var(--text-faint);text-align:center;padding:20px;">No holdings match your filter.</td></tr>`}</tbody>
         </table>
       </div>
       ${isAll && holdingsTotalPages>1 ? `
@@ -2472,6 +2566,25 @@ function renderHoldings(){
       renderHoldings();
     });
   }
+
+  /* ---- Day-change filters (Up today / Down today / threshold) ---- */
+  document.querySelectorAll('[data-daymode]').forEach(b => b.addEventListener('click', ()=>{
+    state.holdingsDayMode = b.dataset.daymode;
+    state.holdingsPage = 1; saveHoldingsView(); renderHoldings();
+  }));
+  const dayOpSel = document.getElementById('hDayOp');
+  if(dayOpSel) dayOpSel.addEventListener('change', e=>{ state.holdingsDayOp = e.target.value; state.holdingsPage = 1; saveHoldingsView(); renderHoldings(); });
+  const dayThrInput = document.getElementById('hDayThr');
+  if(dayThrInput) dayThrInput.addEventListener('input', e=>{
+    state.holdingsDayThr = e.target.value;
+    state.holdingsPage = 1; saveHoldingsView();
+    const selStart = e.target.selectionStart, selEnd = e.target.selectionEnd;
+    renderHoldings();
+    const again = document.getElementById('hDayThr');
+    if(again){ again.focus(); try{ again.setSelectionRange(selStart, selEnd); }catch(_){} }
+  });
+  const dayClear = document.getElementById('hDayClear');
+  if(dayClear) dayClear.addEventListener('click', ()=>{ state.holdingsDayMode = 'all'; state.holdingsDayThr = ''; state.holdingsPage = 1; saveHoldingsView(); renderHoldings(); });
 
   /* ---- Charts (open view only) ---- */
   destroyChart('holdingAlloc');
