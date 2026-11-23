@@ -560,5 +560,5 @@ function insuranceRecurringSectionHtml(){
 }
 function wireInsuranceRecurringSection(){
   const a = document.querySelector('#insRecurCard [data-ins-goto]');
-  if(a) a.addEventListener('click', e=>{ e.preventDefault(); const b = document.querySelector('.tab-btn[data-tab="insurance"]'); if(b) b.click(); });
+  if(a) a.addEventListener('click', e=>{ e.preventDefault(); goToTab('insurance'); });
 }

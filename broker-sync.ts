@@ -431,7 +431,9 @@ async function snapActivities(st: SnapState, accountId: string): Promise<any[]> 
     const body = await snapGet(st, `/accounts/${accountId}/activities`, { offset, limit: 1000, type: 'BUY,SELL,DIVIDEND,REI' });
     const data = Array.isArray(body?.data) ? body.data : [];
     all.push(...data); offset += data.length;
-    if (!data.length || offset >= n(body?.pagination?.total)) break;
+    const total = body?.pagination?.total;
+    const more = total != null ? offset < n(total) : data.length === 1000; // FIX: no 'pagination' -> keep going while pages are full
+    if (!data.length || !more) break;
   }
   return all;
 }

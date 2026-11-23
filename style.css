@@ -903,3 +903,9 @@ select.input{ appearance:none; -webkit-appearance:none; padding-right:26px; curs
 .dayf-chip.on{ background:var(--bg-card-hi); color:var(--gold-soft); border-color:var(--gold); }
 .dayf-lbl{ font-family:var(--font-mono); font-size:11.5px; color:var(--text-dim); margin-left:8px; }
 .dayf-ctl{ background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:7px; padding:5px 8px; font-family:var(--font-mono); font-size:12px; }
+/* ---- Simple / Advanced view toggle (sidebar, above the tab list) ---- */
+.view-toggle { display:flex; gap:4px; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:4px; margin:4px 12px 10px; }
+.view-toggle .seg-btn { flex:1; text-align:center; }
+.view-showall { display:block; width:calc(100% - 24px); margin:0 12px 10px; font-family:var(--font-mono); font-size:11px; padding:6px; border-radius:7px; border:1px dashed var(--line); background:transparent; color:var(--text-dim); cursor:pointer; }
+.view-showall:hover { color:var(--text); }
+.tab-btn.mode-hidden, .panel.mode-hidden { display:none !important; }

@@ -164,7 +164,10 @@ function occurrencesInRange(r: any, from: Date, toExclusive: Date, maxCount: num
       for (const d of sorted) {
         const day = clampDayOfMonth(d, y, m);
         const candidate = new Date(Date.UTC(y, m, day));
-        if (candidate >= from && candidate < toExclusive) out.push(toISODate(candidate));
+        if (candidate >= from && candidate < toExclusive) {
+          const s = toISODate(candidate);
+          if (!out.includes(s)) out.push(s); // FIX: [30,31] both clamp to Feb 28 -> emit once
+        }
       }
     }
     return out.slice(0, maxCount);
@@ -212,7 +215,7 @@ function occurrencesInRange(r: any, from: Date, toExclusive: Date, maxCount: num
 // now uses — since that's always closer to reality than a fixed constant.
 async function fetchUsdInrRate(DATA?: any): Promise<number> {
   try {
-    const res = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+    const res = await fetch('https://api.exchangerate-api.com/v4/latest/USD', { signal: AbortSignal.timeout(8000) }); // FIX: timeout
     const data = await res.json();
     const rate = data?.rates?.INR;
     if (typeof rate === 'number' && rate > 0) return rate;
@@ -248,10 +251,13 @@ function bankNativeValueAt(bank: any, monthIdx: number): number | null {
   for (let i = monthIdx; i >= 0; i--) {
     if (arr[i] !== null && arr[i] !== undefined) return Number(arr[i]) || 0;
   }
+  // FIX (matches core-data.js bankNativeValueAt): an account carried in from last year starts at its opening balance.
+  if (bank?.carryFromPrior && Number(bank?.openingBalance) !== 0) return Number(bank.openingBalance) || 0;
   return null;
 }
 function bankHasTransactionLog(bank: any): boolean {
-  return !!(bank?.transactions?.length);
+  // FIX (matches core-data.js bankHasTransactionLog): carried-over accounts count as having history.
+  return !!(bank?.transactions?.length || (bank?.carryFromPrior && Number(bank?.openingBalance) !== 0));
 }
 function bankDisplayValueAt(bank: any, monthIdx: number): number {
   const arr = bank?.m;

@@ -27,6 +27,63 @@ function guardAndSwitch(doSwitch){
 
 const SIDEBAR_COLLAPSED_KEY = 'ledger:sidebarCollapsed';
 
+/* ---- Simple / Advanced view (see initApp wiring below) ---- */
+const SIMPLE_HIDDEN_TABS = ['budget', 'insurance', 'planner'];
+const VIEW_PREFS_KEY = 'ledger:viewPrefs';
+let viewMode = 'advanced';      // 'simple' | 'advanced'  (default: everything visible, as before)
+let showAllTabs = false;        // in Simple mode: reveal the hidden tabs
+let revealedTabs = new Set();   // tabs opened from a link while hidden (cleared when the mode changes)
+
+function loadViewPrefs(){
+  try{
+    const p = JSON.parse(localStorage.getItem(VIEW_PREFS_KEY) || 'null');
+    if(p && p.mode === 'simple') viewMode = 'simple';
+    if(p && p.showAll === true) showAllTabs = true;
+  }catch(e){ /* storage blocked: keep defaults */ }
+}
+function saveViewPrefs(){
+  try{ localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ mode: viewMode, showAll: showAllTabs })); }catch(e){}
+}
+function tabIsHiddenNow(id){
+  return viewMode === 'simple' && SIMPLE_HIDDEN_TABS.includes(id) && !showAllTabs && !revealedTabs.has(id);
+}
+function activateTab(id){
+  document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === id));
+  document.querySelectorAll('.panel').forEach(x => x.classList.toggle('active', x.id === 'panel-' + id));
+}
+function applyViewMode(rerender){
+  TABS.forEach(t => {
+    const hide = tabIsHiddenNow(t.id);
+    const btn = document.querySelector('.tab-btn[data-tab="' + t.id + '"]');
+    const panel = document.getElementById('panel-' + t.id);
+    if(btn) btn.classList.toggle('mode-hidden', hide);
+    if(panel) panel.classList.toggle('mode-hidden', hide);
+  });
+  // If the open tab just got hidden, move to Overview.
+  const cur = document.querySelector('.tab-btn.active');
+  if(cur && cur.classList.contains('mode-hidden')){ activateTab('overview'); }
+  // Toggle buttons
+  document.querySelectorAll('#viewModeToggle [data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === viewMode));
+  const all = document.getElementById('showAllTabsBtn');
+  if(all){
+    all.style.display = viewMode === 'simple' ? '' : 'none';
+    all.textContent = showAllTabs ? 'Hide extra tabs' : 'Show all tabs';
+  }
+  if(rerender !== false && typeof renderActive === 'function' && document.getElementById('tabs')){
+    try{ renderActive(); }catch(e){ console.error('[view mode]', e); }
+  }
+}
+function setViewMode(mode){
+  viewMode = mode === 'simple' ? 'simple' : 'advanced';
+  revealedTabs.clear();
+  applyViewMode();
+  // Ask before saving. Yes = remembered on reload. No = this session only.
+  const name = viewMode === 'simple' ? 'Simple' : 'Advanced';
+  if(window.confirm('Save "' + name + '" as your view?\n\nOK = remember it after reload.\nCancel = use it for now only.')){
+    saveViewPrefs();
+  }
+}
+
 function closeMobileSidebar(){
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('sidebarBackdrop');
@@ -273,6 +330,15 @@ function initShell(){
     p.id='panel-'+t.id;
     panelsEl.appendChild(p);
   });
+
+  /* ---- Simple / Advanced view --------------------------------------------
+     Simple hides the tabs in SIMPLE_HIDDEN_TABS. They are only hidden, not
+     deleted: their code and data stay exactly as they were. "Show all tabs"
+     reveals them. Advanced shows every tab. Choice is remembered in this browser. */
+  loadViewPrefs();
+  document.querySelectorAll('#viewModeToggle [data-mode]').forEach(b => b.addEventListener('click', () => setViewMode(b.dataset.mode)));
+  document.getElementById('showAllTabsBtn').addEventListener('click', () => { showAllTabs = !showAllTabs; applyViewMode(); });
+  applyViewMode(false);   // at startup data is not loaded yet, so don't render panels here
 
   initSidebar();
 

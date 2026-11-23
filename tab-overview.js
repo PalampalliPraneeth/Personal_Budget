@@ -1,5 +1,8 @@
 function goToTab(tabId, highlightSelector){
   guardAndSwitch(()=>{
+    if(typeof revealedTabs !== 'undefined' && typeof applyViewMode === 'function'){
+      revealedTabs.add(tabId); applyViewMode();   // a link to a hidden tab opens it
+    }
     document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===tabId));
     document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active', p.id==='panel-'+tabId));
     if(tabId==='expenses' && highlightSelector){

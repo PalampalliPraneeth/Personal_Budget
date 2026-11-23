@@ -65,6 +65,7 @@ function sleep(ms: number) {
 export function yahooSymbolFor(symbol: string, isIndian: boolean): string {
   let s = String(symbol).toUpperCase().trim();
   if (isIndian && !s.endsWith('.NS') && !s.endsWith('.BO')) s = s + '.NS';
+  if (!isIndian) s = s.replace(/^([A-Z]{1,5})\.([A-Z])$/, '$1-$2'); // FIX: BRK.B -> BRK-B (Yahoo style), same as broker-import.js
   return s;
 }
 
