@@ -109,18 +109,36 @@ function findExpenseCategoryById(y, catId){
 }
 
 /* ---------- Additive breakdown chain (so hover/edit shows the running composition, e.g. "1000+200+1000") ---------- */
+/* Breakdown strings ("100+200") power the hover tooltip. Terms are SIGNED: a refund is appended as "-50", not "+-50"
+   and not by wiping the string (that used to make the hover vanish as soon as a refund was logged). */
+function signedTermStr(term){
+  const t = Number(term) || 0;
+  return (t < 0 ? '-' : '+') + String(Math.abs(t));
+}
 function appendAdditiveTerm(raw, prevVal, term){
   const base = raw!=null ? raw : (prevVal ? String(prevVal) : null);
-  return base!=null ? (base + '+' + term) : String(roundCents(prevVal + term));
+  return base!=null ? (base + signedTermStr(term)) : String(roundCents(prevVal + term));
 }
 function stripAdditiveTerm(raw, term){
   if(raw==null) return null;
-  const suffix = '+'+term;
+  const suffix = signedTermStr(term);
   if(raw.endsWith(suffix)) return raw.slice(0, -suffix.length) || null;
   if(raw === String(term)) return null;
   return null; // chain doesn't match exactly (e.g. hand-edited since) — safest fallback is to clear it
 }
+/* Savings-tab balances are a month-by-month BALANCE (not deposits): the latest month with a value > 0 wins, and a blank month
+   carries the previous one. These mirror that rule so "send money to savings" adds to the real current balance. */
+function savingsCarryValueAt(acc, monthIdx){
+  const m = (acc && acc.m) || [];
+  for(let i=monthIdx; i>=0; i--){ if(num(m[i])>0) return num(m[i]); }
+  return (acc && acc.carryFromPrior) ? num(acc.openingBalance) : 0;
+}
+function shiftLaterSavings(acc, monthIdx, delta){
+  if(!acc || !Array.isArray(acc.m) || !delta) return;
+  for(let j=monthIdx+1; j<12; j++){ if(num(acc.m[j])>0) acc.m[j] = roundCents(num(acc.m[j]) + delta); }
+}
 function linkDescription(category, name){
+  if(category==='savings') return 'in '+name+' savings';
   if(category==='income') return 'to '+name+' income';
   if(category==='expense') return 'under '+name;
   if(category==='debt') return 'toward '+name;
@@ -494,6 +512,7 @@ function renderCashFlow(){
       ${editCell(i,'retirement', r.retirement)}
       ${editCell(i,'invest', r.invest)}
       ${editCell(i,'assetPaid', r.assetPaid)}
+      ${editCell(i,'savingsMoved', r.savingsMoved)}
       <td style="font-weight:600; color:${r.netFlow>=0?'var(--teal-soft)':'var(--rust-soft)'}">${r.netFlow>=0?'+':''}${fmt$(r.netFlow,2)}</td>
       <td style="font-weight:700; color:var(--gold-soft)">${fmt$(r.carryOut,2)}</td>
     </tr>`;
@@ -547,12 +566,12 @@ function renderCashFlow(){
 
   const html = `
     <div class="section-title">Cash Flow · ${y}</div>
-    <p class="section-sub">What you actually have on hand: income, minus categorized spending, minus card bill payments, minus debt payments, minus your own retirement contribution, minus your own investment contributions, minus payments toward assets — carried forward month over month. Every cell below is editable — type over anything to correct it for a specific month; clear a cell to go back to the calculated value.</p>
+    <p class="section-sub">What you actually have on hand: income, minus categorized spending, minus card bill payments, minus debt payments, minus your own retirement contribution, minus your own investment contributions, minus payments toward assets, minus money you moved into a savings account — carried forward month over month. Every cell below is editable — type over anything to correct it for a specific month; clear a cell to go back to the calculated value.</p>
 
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);">
       <div class="kpi-card c-gold"><div class="kpi-label">Carried in from ${mi>0?MONTHS[mi-1]:'prior year'}</div><div class="kpi-value">${fmt$(thisRow.carryIn)}</div></div>
       <div class="kpi-card c-teal"><div class="kpi-label">${MONTHS[mi]} net flow</div><div class="kpi-value">${thisRow.netFlow>=0?'+':''}${fmt$(thisRow.netFlow)}</div></div>
-      <div class="kpi-card c-rust"><div class="kpi-label">Card + debt + retirement + invest + assets this month</div><div class="kpi-value">${fmt$(thisRow.card+thisRow.debtPaid+thisRow.retirement+thisRow.invest+thisRow.assetPaid)}</div></div>
+      <div class="kpi-card c-rust"><div class="kpi-label">Card + debt + retirement + invest + assets + savings this month</div><div class="kpi-value">${fmt$(thisRow.card+thisRow.debtPaid+thisRow.retirement+thisRow.invest+thisRow.assetPaid+thisRow.savingsMoved)}</div></div>
       <div class="kpi-card c-gold"><div class="kpi-label">Cash on hand, end of ${MONTHS[mi]}</div><div class="kpi-value">${fmt$(thisRow.carryOut)}</div>${deltaHtml(thisRow.carryOut, prevRow)}</div>
     </div>
 
@@ -567,7 +586,7 @@ function renderCashFlow(){
       <div class="card-head"><h3>Month by month — computed cash flow</h3></div>
       <div class="table-scroll">
         <table class="ledger">
-          <thead><tr><th>Month</th><th>Carry-in</th><th>Income</th><th>Expenses</th><th>Card Paid</th><th>Debt Paid</th><th>Retirement</th><th>Invested</th><th>Assets Paid</th><th>Net Flow</th><th>Carry-out</th></tr></thead>
+          <thead><tr><th>Month</th><th>Carry-in</th><th>Income</th><th>Expenses</th><th>Card Paid</th><th>Debt Paid</th><th>Retirement</th><th>Invested</th><th>Assets Paid</th><th>To Savings</th><th>Net Flow</th><th>Carry-out</th></tr></thead>
           <tbody id="cfBody">${tableRows}</tbody>
         </table>
       </div>
@@ -844,7 +863,7 @@ function reverseTransactionEffects(bank, y, txn){
       // Original effect: withdraw (amount<0) added abs(amount) as spend; deposit (amount>0) subtracted it.
       const term = txn.refDelta!=null ? txn.refDelta : (txn.amount<0 ? Math.abs(txn.amount) : -Math.abs(txn.amount));
       found.cat.m[idx] = roundCents(num(found.cat.m[idx]) - term);
-      if(found.cat.raw) found.cat.raw[idx] = term>0 ? stripAdditiveTerm(found.cat.raw[idx], term) : null;
+      if(found.cat.raw) found.cat.raw[idx] = stripAdditiveTerm(found.cat.raw[idx], term);
     }
   }
   if(txn.category==='debt' && txn.refId){
@@ -859,6 +878,19 @@ function reverseTransactionEffects(bank, y, txn){
     if(asset && asset.pm){
       const term = txn.refDelta!=null ? txn.refDelta : (txn.amount<0 ? Math.abs(txn.amount) : -Math.abs(txn.amount));
       asset.pm[idx] = roundCents(num(asset.pm[idx]) - term);
+    }
+  }
+  if(txn.category==='savings' && txn.refId){
+    const sav = (yearData(y).savingsAccounts||[]).find(s=>s.id===txn.refId);
+    if(sav && sav.m){
+      const term = txn.refDelta!=null ? txn.refDelta : -num(txn.amount);
+      const before = savingsCarryValueAt(sav, idx);
+      sav.m[idx] = roundCents(before - term);
+      shiftLaterSavings(sav, idx, -term);
+      // if that month is now just the carried-forward balance again, leave it blank so later edits to earlier months still flow through
+      let carried = 0; for(let k=idx-1; k>=0; k--){ if(num(sav.m[k])>0){ carried = num(sav.m[k]); break; } }
+      if(!carried && sav.carryFromPrior) carried = num(sav.openingBalance);
+      if(Math.abs(num(sav.m[idx]) - carried) < 0.005) sav.m[idx] = null;
     }
   }
   if(txn.category==='investment' && txn.refId){
@@ -894,6 +926,7 @@ function deleteBankTransaction(bank, y, txn){
     : txn.category==='expense' ? ' and that expense category'
     : txn.category==='debt' ? ' and that debt\u2019s cleared amount'
     : txn.category==='investment' ? ' and that investment\u2019s contribution total'
+    : txn.category==='savings' ? ' and that savings account\u2019s balance'
     : txn.category==='asset' ? ' and that asset\u2019s paid amount'
     : txn.category==='transfer' ? ' and the other account it moved to/from'
     : '';
@@ -1017,6 +1050,7 @@ function txnTargetInfo(bank, y, t){
     case 'debt': { const d = t.refId ? byId(yd.debts, t.refId) : null; return { icon:'🏦', label:'Debt payment', target: d ? d.name : miss(t.refId) }; }
     case 'asset': { const a = t.refId ? byId(yd.assets, t.refId) : null; return { icon:'🏡', label:'Asset payment', target: a ? a.name : miss(t.refId) }; }
     case 'investment': { const i = t.refId ? byId(yd.investments, t.refId) : null; return { icon:'📈', label:'Investment', target: i ? i.name : miss(t.refId) }; }
+    case 'savings': { const s = t.refId ? byId(yd.savingsAccounts, t.refId) : null; return { icon:'🐖', label:num(t.amount) >= 0 ? 'From savings' : 'To savings', target: s ? s.name : miss(t.refId) }; }
     case 'transfer': {
       const other = t.transferPairBankId ? byId(yd.banks, t.transferPairBankId) : null; const dir = num(t.amount) >= 0 ? 'from' : 'to';
       return { icon:'🔁', label:'Transfer', target: other ? (dir + ' ' + other.name) : (t.transferPairBankId ? dir + ' ' + TXN_GONE : '') };
@@ -1272,6 +1306,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   const debts = yearData(y).debts || [];
   const investments = yearData(y).investments || [];
   const assetsList = yearData(y).assets || [];
+  const savingsList = yearData(y).savingsAccounts || [];
   const otherAccounts = selectableBanks((yearData(y).banks||[]), isEdit ? editingTxn.transferPairBankId : null).filter(b=>b.id!==bank.id);
   const hasCreditDestination = otherAccounts.some(b=>b.type==='credit');
   const today = new Date();
@@ -1318,6 +1353,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
           <option value="expense" ${prefillCategory==='expense'?'selected':''}>${expenseLabel}</option>
           <option value="debt" ${prefillCategory==='debt'?'selected':''}>🏦 Debt payment (also clears it on the Debt tab)</option>
           <option value="investment" ${prefillCategory==='investment'?'selected':''}>📈 Investment contribution (adds to that holding too)</option>
+          ${isCredit ? '' : `<option value="savings" ${prefillCategory==='savings'?'selected':''}>🐖 Savings account (move money into / out of one on the Savings tab)</option>`}
           <option value="asset" ${prefillCategory==='asset'?'selected':''}>🏡 Asset payment (house, car… — adds to what you've paid on that asset)</option>
           <option value="transfer" ${prefillCategory==='transfer'?'selected':''}>${transferLabel}</option>
           <option value="other" ${prefillCategory==='other'?'selected':''}>${otherLabel}</option>
@@ -1355,6 +1391,17 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
       <div class="modal-field" id="amNewInvestNameWrap" style="display:none;">
         <label>New investment name</label>
         <input type="text" id="amNewInvestName" placeholder="e.g. Zerodha, Vanguard, Real Estate…">
+      </div>
+      <div class="modal-field" id="amSavingsWrap">
+        <label>Which savings account? <span class="hint">uses the month from the date above</span></label>
+        <select id="amSavings" style="width:100%; background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 12px; font-family:var(--font-mono); font-size:13.5px;">
+          ${savingsList.map(s=>`<option value="${s.id}" ${isEdit && editingTxn.category==='savings' && editingTxn.refId===s.id?'selected':''}>${escapeHtml(s.name)}</option>`).join('')}
+          <option value="__new__">+ New savings account…</option>
+        </select>
+      </div>
+      <div class="modal-field" id="amNewSavingsNameWrap" style="display:none;">
+        <label>New savings account name</label>
+        <input type="text" id="amNewSavingsName" placeholder="e.g. Emergency fund, HYSA…">
       </div>
       <div class="modal-field" id="amAssetWrap">
         <label>Which asset? <span class="hint">uses the month from the date above</span></label>
@@ -1434,6 +1481,9 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   const debtSelect = overlay.querySelector('#amDebt');
   const newDebtNameWrap = overlay.querySelector('#amNewDebtNameWrap');
   const assetWrap = overlay.querySelector('#amAssetWrap');
+  const savingsWrap = overlay.querySelector('#amSavingsWrap');
+  const savingsSelect = overlay.querySelector('#amSavings');
+  const newSavingsNameWrap = overlay.querySelector('#amNewSavingsNameWrap');
   const assetSelect = overlay.querySelector('#amAsset');
   const newAssetNameWrap = overlay.querySelector('#amNewAssetNameWrap');
   const investWrap = overlay.querySelector('#amInvestWrap');
@@ -1478,6 +1528,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
     else if(cat==='income'){ depositLabel = 'Received (+)'; withdrawLabel = 'Correction (−)'; defaultDir = 'deposit'; }
     else if(cat==='debt'){ depositLabel = 'Refund / correction (+)'; withdrawLabel = 'Payment made (−)'; defaultDir = 'withdraw'; }
     else if(cat==='asset'){ depositLabel = 'Refund / correction (+)'; withdrawLabel = 'Payment made (−)'; defaultDir = 'withdraw'; }
+    else if(cat==='savings'){ depositLabel = 'Taken out of savings (+ to this account)'; withdrawLabel = 'Moved into savings (− from this account)'; defaultDir = 'withdraw'; }
     directionSelect.options[0].textContent = depositLabel;
     directionSelect.options[1].textContent = withdrawLabel;
     if(!directionTouched) directionSelect.value = defaultDir;
@@ -1499,6 +1550,9 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
 
     assetWrap.style.display = cat==='asset' ? 'block' : 'none';
     newAssetNameWrap.style.display = (cat==='asset' && assetSelect.value==='__new__') ? 'block' : 'none';
+
+    savingsWrap.style.display = cat==='savings' ? 'block' : 'none';
+    newSavingsNameWrap.style.display = (cat==='savings' && savingsSelect.value==='__new__') ? 'block' : 'none';
 
     investWrap.style.display = cat==='investment' ? 'block' : 'none';
     newInvestNameWrap.style.display = (cat==='investment' && investSelect.value==='__new__') ? 'block' : 'none';
@@ -1533,6 +1587,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
   debtSelect.addEventListener('change', syncVisibility);
   assetSelect.addEventListener('change', syncVisibility);
   investSelect.addEventListener('change', syncVisibility);
+  savingsSelect.addEventListener('change', syncVisibility);
   otherModeSelect.addEventListener('change', syncVisibility);
   syncVisibility();
 
@@ -1572,6 +1627,16 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
     if(category==='transfer' && otherAccounts.length===0){
       showToast('Add another bank or credit card first to transfer between accounts.');
       return;
+    }
+
+    // Taking money OUT of a savings account can't exceed what is in it (checked before anything is changed).
+    if(category==='savings' && amount>0){
+      const _sid = savingsSelect.value;
+      const _acc = (yearData(y).savingsAccounts||[]).find(s=>s.id===_sid);
+      let avail = _acc ? savingsCarryValueAt(_acc, monthIdx) : 0;
+      if(_acc && editingTxn && editingTxn.category==='savings' && editingTxn.refId===_acc.id && editingTxn.monthIdx===monthIdx && editingTxn.refDelta!=null) avail -= num(editingTxn.refDelta);
+      const need = _acc ? convertCurrency(amount, bank.currency, _acc.currency||'USD', y, monthIdx) : amount;
+      if(need > avail + 0.005){ showToast(_acc ? 'Not enough in '+_acc.name+' for '+MONTHS[monthIdx]+' — it only has '+fmtNative(Math.max(0,avail), _acc.currency||'USD')+'.' : 'A new savings account has nothing in it to take out.'); return; }
     }
 
     // If editing, undo the old transaction's effects now — every validation
@@ -1674,7 +1739,7 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
         // Purchase/withdraw (amount<0) adds spend. Refund/deposit (amount>0) removes spend.
         const delta = amountInCatCurrency<0 ? Math.abs(amountInCatCurrency) : -Math.abs(amountInCatCurrency);
         cat.m[monthIdx] = roundCents(prevVal + delta);
-        cat.raw[monthIdx] = delta>0 ? appendAdditiveTerm(cat.raw[monthIdx], prevVal, delta) : null;
+        cat.raw[monthIdx] = appendAdditiveTerm(cat.raw[monthIdx], prevVal, delta);
         refType = 'expense'; refId = catId; refDelta = delta;
         linkedName = linkedName || cat.name;
       }
@@ -1734,6 +1799,33 @@ function openAddMoneyModal(bank, y, monthIdxArg, editingTxn){
         asset.pm[monthIdx] = roundCents(prevVal + delta);
         refType = 'asset'; refId = assetId; refDelta = delta;
         linkedName = linkedName || asset.name;
+      }
+    }
+
+    // 3b-2. If tagged Savings account: the Savings tab stores a month-by-month BALANCE, so moving money in adds to the
+    //       current balance (carried from earlier months if this month is blank) and taking money out subtracts.
+    if(category==='savings'){
+      const savList = yearData(y).savingsAccounts || (yearData(y).savingsAccounts = []);
+      let savId = savingsSelect.value;
+      if(savId==='__new__'){
+        const newSavName = overlay.querySelector('#amNewSavingsName').value.trim();
+        if(!newSavName){ overlay.querySelector('#amNewSavingsName').focus(); return; }
+        const newSav = {id:uid(), name:newSavName, m:n12(), interestRate:0, currency: bank.currency || 'USD'};
+        savList.push(newSav);
+        savId = newSav.id;
+        linkedName = newSavName;
+      }
+      const sav = savList.find(s=>s.id===savId);
+      if(sav){
+        if(!sav.m) sav.m = n12();
+        if(!sav.currency) sav.currency = 'USD';
+        // bank money leaving (amount<0) = savings goes UP; bank money arriving (amount>0) = savings goes DOWN
+        const delta = -convertCurrency(amount, bank.currency, sav.currency, y, monthIdx);
+        const prevSav = savingsCarryValueAt(sav, monthIdx);
+        sav.m[monthIdx] = roundCents(prevSav + delta);
+        shiftLaterSavings(sav, monthIdx, delta);
+        refType = 'savings'; refId = savId; refDelta = delta;
+        linkedName = linkedName || sav.name;
       }
     }
 

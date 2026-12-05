@@ -113,7 +113,7 @@ function attachEditableHandlers(container, items, onChange, tabName){
       const v = evalExpr(entered);
       // FIX: text that can't be read as an amount is refused; the saved value stays as it was.
       if(v === null){ td.textContent = prevDisplay || '\u2013'; td.classList.toggle('zero', !prevDisplay); return; }
-      const hasBreakdown = /\+/.test(entered);
+      const hasBreakdown = /\d\s*[+-]/.test(entered); // "100+200" or "300-50" (a leading minus alone is not a breakdown)
       item.m[idx] = v===null ? null : roundCents(v);
       item.raw[idx] = hasBreakdown ? entered : null;
       td.textContent = v===null ? '–' : roundCents(v);

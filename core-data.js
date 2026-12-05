@@ -1255,6 +1255,22 @@ function assetPaymentsAllYears(asset){
    already a per-month CONTRIBUTION amount (additive, like Income/Expenses),
    not a carried balance — see the "Contribution-only" comment where it's
    written in tab-cashflow.js's Add Money flow. */
+/* Money moved from a bank into a savings account (Cash Flow > Add money > Savings account) leaves the bank balance the
+   moment it is moved, so Cash on hand must drop by the same amount or the Reconciliation row drifts. Positive = moved
+   into savings, negative = taken back out. Read from the bank transaction log, in USD. */
+function savingsMovedTotals(y){
+  const out = n12().map(()=>0);
+  (yearData(y).banks||[]).forEach(b => {
+    if(!b || b.type==='credit') return;
+    (b.transactions||[]).forEach(t => {
+      if(!t || t.category!=='savings') return;
+      const i = Number(t.monthIdx);
+      if(!(i>=0 && i<12)) return;
+      out[i] += nativeMonthToUsd(-num(t.amount), b.currency, y, i);
+    });
+  });
+  return out.map(v => roundCents(v));
+}
 function investmentContribTotals(y){
   const out = n12().map(()=>0);
   (yearData(y).investments||[]).forEach(inv => (inv.m||[]).forEach((v,i)=> out[i]+=nativeMonthToUsd(v, inv.currency, y, i)));
@@ -1333,6 +1349,7 @@ function computeCashFlow(y){
   // investment total every month, and Computed Cash overstated real cash
   // by the same amount, compounding every month you invested.
   const investBase = investmentContribTotals(y);
+  const savingsMovedBase = savingsMovedTotals(y);
   let running = getAutoYearStart(y);
   const rows = [];
   for(let i=0;i<12;i++){
@@ -1343,12 +1360,13 @@ function computeCashFlow(y){
     const retirement = cfOverride(y,i,'retirement') ?? retBase[i];
     const invest = cfOverride(y,i,'invest') ?? investBase[i];
     const assetPaid = cfOverride(y,i,'assetPaid') ?? assetBase[i];
+    const savingsMoved = cfOverride(y,i,'savingsMoved') ?? savingsMovedBase[i];
     const carryInOverride = cfOverride(y,i,'carryIn');
     const carryIn = carryInOverride!==undefined ? carryInOverride : running;
-    const netFlow = income - expenses - card - debtPaid - retirement - invest - assetPaid;
+    const netFlow = income - expenses - card - debtPaid - retirement - invest - assetPaid - savingsMoved;
     const carryOut = carryIn + netFlow;
     rows.push({
-      income, expenses, card, debtPaid, retirement, invest, assetPaid, netFlow, carryIn, carryOut,
+      income, expenses, card, debtPaid, retirement, invest, assetPaid, savingsMoved, netFlow, carryIn, carryOut,
       incomeOverridden: cfOverride(y,i,'income')!==undefined,
       expensesOverridden: cfOverride(y,i,'expenses')!==undefined,
       cardOverridden: cfOverride(y,i,'card')!==undefined,
@@ -1356,6 +1374,7 @@ function computeCashFlow(y){
       retirementOverridden: cfOverride(y,i,'retirement')!==undefined,
       investOverridden: cfOverride(y,i,'invest')!==undefined,
       assetPaidOverridden: cfOverride(y,i,'assetPaid')!==undefined,
+      savingsMovedOverridden: cfOverride(y,i,'savingsMoved')!==undefined,
       carryInOverridden: carryInOverride!==undefined
     });
     running = carryOut;
